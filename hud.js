@@ -1,4 +1,4 @@
-import { ASSISTANTS, LABELS, SETUPS, TRACKERS, hudKeys, setupFor } from './hudData.js';
+import { ASSISTANTS, LABELS, THEMES, TRACKER_GROUPS, VISUALS, hudKeys } from './hudData.js';
 import { drawPoses } from './poses.js';
 
 function el(tag, cls, text) {
@@ -75,26 +75,58 @@ function renderValue(parent, key, value) {
     }
 }
 
+// All theme artwork is local and decorative.
+const marks = {
+    midnight: 'M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z M16 2v6m-3-3h6 M21 8v4m-2-2h4',
+    spotlight: 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z M4 3v4M2 5h4 M19 17v4m-2-2h4',
+    aurora: 'M2 17 8 8l5 7 4-6 5 8M2 21h20M11 5l1-3 1 3 3 1-3 1-1 3-1-3-3-1Z',
+    evergreen: 'M5 18C0 8 11 6 21 3c0 11-4 20-16 15Zm-2 4 12-12M9 16v-5m2 3h5',
+};
+
+function mark(theme) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', marks[theme]);
+    svg.append(path);
+    return svg;
+}
+
 function controls(parent, options, change, busy) {
-    const label = el('label', 'wh-label', 'Complete tracker');
-    const select = el('select');
-    for (const [id, [title]] of Object.entries(SETUPS)) select.add(new Option(title, id));
-    select.value = Object.hasOwn(SETUPS, options.hudSetup) ? options.hudSetup : 'directorFancy';
-    select.disabled = busy;
-    select.addEventListener('change', () => change({ hudSetup: select.value }));
-    label.append(select);
-    parent.append(label, el('p', 'wh-muted', 'Changes apply on the next update. Included fields are checked automatically.'));
-    const tools = new Set(Array.isArray(options.hudTools) ? options.hudTools : []);
-    for (const [title, keys] of [['Standalone trackers', TRACKERS], ['Writing assistants', ASSISTANTS]]) {
-        parent.append(el('h4', '', title));
+    const themes = el('fieldset', 'wh-themes');
+    themes.append(el('legend', 'wh-label', 'Themes'));
+    const grid = el('div', 'wh-theme-grid');
+    for (const [id, name] of Object.entries(THEMES)) {
+        const row = el('label', 'wh-theme');
+        row.dataset.swatch = id;
+        const input = el('input');
+        input.type = 'radio';
+        input.name = 'wbu-hud-theme';
+        input.value = id;
+        input.checked = options.hudTheme === id;
+        input.addEventListener('change', () => {
+            if (input.checked) change({ hudTheme: id });
+        });
+        row.append(mark(id), name, input);
+        grid.append(row);
+    }
+    themes.append(grid, el('p', 'wh-muted', 'Switch styles anytime. Your tools stay selected.'));
+    parent.append(themes);
+    const tools = new Set(options.hudTools);
+    const groups = [...TRACKER_GROUPS, ['Visuals', VISUALS], ['Writing assistants', ASSISTANTS]];
+    for (const [title, keys] of groups) {
+        const heading = el('h4', '', title);
+        heading.append(el('span', 'wh-count', keys.filter(key => tools.has(key)).length + ' / ' + keys.length));
+        parent.append(heading);
         const choices = el('div', 'wh-choices');
         for (const key of keys) {
             const row = el('label');
             const input = el('input');
-            const included = setupFor(options)[1].includes(key);
             input.type = 'checkbox';
-            input.checked = included || tools.has(key);
-            input.disabled = busy || included;
+            input.value = key;
+            input.checked = tools.has(key);
+            input.disabled = busy;
             input.addEventListener('change', () => {
                 if (input.checked) tools.add(key);
                 else tools.delete(key);
@@ -110,11 +142,33 @@ function controls(parent, options, change, busy) {
         : 'Continuity sharing is off. All reports stay in the HUD.'));
 }
 
-function reports(parent, tab, options, hud, expanded) {
+function sceneBanner(parent, scene, hud) {
+    const banner = el('section', 'wh-scene');
+    const heading = [];
+    if (scene.includes('chapter')) heading.push(hud.chapter);
+    if (scene.includes('day')) heading.push(/^day\b/i.test(hud.day) ? hud.day : LABELS.day + ' ' + hud.day);
+    if (heading.length) banner.append(el('small', '', heading.join('  ·  ')));
+    if (scene.includes('location')) banner.append(el('strong', '', hud.location));
+    const meta = el('div', 'wh-scene-meta');
+    for (const key of ['date', 'time', 'weather']) {
+        if (!scene.includes(key)) continue;
+        const tile = el('div');
+        tile.append(el('span', '', LABELS[key]), hud[key]);
+        meta.append(tile);
+    }
+    if (meta.children.length) banner.append(meta);
+    parent.append(banner);
+}
+
+function reports(parent, tab, options, hud, expanded, setup) {
     const ideas = tab === 'ideas';
     const keys = hudKeys(options).filter(key => ASSISTANTS.includes(key) === ideas);
     if (!keys.length) {
-        parent.append(el('p', 'wh-muted', ideas ? 'Choose writing assistants in Setup.' : 'Choose a tracker in Setup.'));
+        const empty = el('div', 'wh-empty');
+        empty.append(mark(options.hudTheme), el('strong', '', ideas ? 'Choose your assistants' : 'Choose your trackers'),
+            el('p', 'wh-muted', ideas ? 'Pick the writing tools you want to use.' : 'Pick what to follow, from the setting to hunger and thirst.'),
+            button('Open Setup', setup));
+        parent.append(empty);
         return;
     }
     if (ideas) parent.append(el('p', 'wh-muted', 'Suggestions only. Copy any idea to use in your next direction.'));
@@ -122,19 +176,15 @@ function reports(parent, tab, options, hud, expanded) {
         parent.append(el('p', 'wh-muted', 'Use Update to read the latest story reply.'));
         return;
     }
-    const compact = !ideas && ['directorFancy', 'roleplayFancy', 'essentialsFancy'].includes(options.hudSetup);
-    const scene = compact ? ['chapter', 'day', 'location', 'date', 'time', 'weather'].filter(k => keys.includes(k) && hud[k]) : [];
-    if (scene.length) {
-        const banner = el('section', 'wh-scene');
-        if (hud.chapter || hud.day) banner.append(el('small', '', hud.chapter || hud.day));
-        if (hud.location) banner.append(el('strong', '', hud.location));
-        banner.append(el('div', '', [hud.date, hud.time, hud.weather].filter(Boolean).join(' · ')));
-        parent.append(banner);
-    }
+    const scene = ideas ? [] : ['chapter', 'day', 'location', 'date', 'time', 'weather'].filter(k => keys.includes(k) && hud[k]);
+    if (scene.length) sceneBanner(parent, scene, hud);
+    const reports = el('div', 'wh-reports');
+    parent.append(reports);
     for (const key of keys) {
         if (scene.includes(key)) continue;
         const fold = ideas || ['subtext', 'internal', 'pregnancy', 'activity'].includes(key);
         const section = el(fold ? 'details' : 'section', 'wh-report');
+        section.dataset.tool = key;
         section.append(el(fold ? 'summary' : 'h4', '', LABELS[key]));
         if (fold) {
             section.open = expanded.get(key) ?? (ideas && key === keys[0]);
@@ -143,7 +193,7 @@ function reports(parent, tab, options, hud, expanded) {
             });
         }
         renderValue(section, key, hud[key]);
-        parent.append(section);
+        reports.append(section);
     }
 }
 
@@ -155,7 +205,11 @@ export function createHud({ change, update, position, savePosition }) {
     const handle = el('div', 'wh-handle');
     handle.tabIndex = 0;
     handle.title = 'Drag or use arrow keys to move';
-    handle.append(el('span', 'wh-brand', 'WBU'), el('strong', '', 'Director’s desk'));
+    const emblem = el('span', 'wh-brand');
+    const title = el('div', 'wh-title');
+    const caption = el('small');
+    title.append(caption, el('strong', '', 'Director’s desk'));
+    handle.append(emblem, title);
     const refresh = button('Update', update, 'Update codex and HUD');
     const minimize = button('−', () => {
         minimized = !minimized;
@@ -172,6 +226,15 @@ export function createHud({ change, update, position, savePosition }) {
     let minimized = false;
     let last;
     let drag;
+
+    function setTheme(theme) {
+        if (!Object.hasOwn(THEMES, theme)) theme = 'midnight';
+        if (last) last.options = { ...last.options, hudTheme: theme };
+        if (panel.dataset.theme === theme) return;
+        panel.dataset.theme = theme;
+        emblem.replaceChildren(mark(theme));
+        caption.textContent = 'WBU / ' + THEMES[theme];
+    }
 
     function place(point) {
         const maxX = Math.max(6, window.innerWidth - panel.offsetWidth - 6);
@@ -221,8 +284,9 @@ export function createHud({ change, update, position, savePosition }) {
     function draw() {
         if (!last) return;
         const { options, world, busy, status, index } = last;
+        setTheme(options.hudTheme);
         const scroll = content.scrollTop;
-        const focus = content.contains(document.activeElement) ? document.activeElement.closest('label')?.textContent : null;
+        const focus = content.contains(document.activeElement) ? document.activeElement.value : null;
         if (!panel.isConnected) document.body.append(panel);
         panel.classList.toggle('wh-mini', minimized);
         minimize.textContent = minimized ? '+' : '−';
@@ -238,10 +302,10 @@ export function createHud({ change, update, position, savePosition }) {
         }));
         content.replaceChildren();
         if (tab === 'setup') controls(content, options, change, busy);
-        else reports(content, tab, options, world.hud ?? {}, expanded);
+        else reports(content, tab, options, world.hud ?? {}, expanded, () => show('setup'));
         if (focus) {
-            const label = [...content.querySelectorAll('label')].find(row => row.textContent === focus);
-            label?.querySelector('input, select')?.focus({ preventScroll: true });
+            const input = [...content.querySelectorAll('input')].find(item => item.value === focus);
+            input?.focus({ preventScroll: true });
         }
         content.scrollTop = scroll;
         footer.textContent = status && status !== 'Updated' ? status : index >= 0 ? 'Last update · message ' + (index + 1) : 'Waiting for a story reply';
@@ -263,5 +327,5 @@ export function createHud({ change, update, position, savePosition }) {
         draw();
     }
 
-    return { render, clear, setup: () => show('setup'), resetPosition: () => { savePosition(null); place(null); } };
+    return { render, clear, setTheme, setup: () => show('setup'), resetPosition: () => { savePosition(null); place(null); } };
 }

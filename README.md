@@ -8,7 +8,7 @@ A SillyTavern extension for the Writer's Block Unlimited V5 preset. It keeps a s
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
 3. Check **Keep codex on across chats** to enable it everywhere, or **Enable the codex for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.6.0 preserves existing chats and settings. New manual changes follow the message where you save them.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.7.0 converts older HUD layouts into individual selections. Your existing tools are preserved and can now be unchecked separately.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
 
@@ -60,20 +60,29 @@ Both tasks use relevant codex notes. **Use saved details in story replies** cont
 ## Floating HUD
 
 1. With the codex enabled, check **Show the floating HUD** and click **Configure HUD**.
-2. In **Setup**, choose a layout and any extra tools. For a director-led scene, try **Director’s Notes · Fancy** with **Plot Threads Tracker**. Pick **Standalone tools only** to build your own combination.
-3. Click **Update** to read the latest reply. Switch between **Trackers** and **Assistants**. Expand a suggestion and use **Copy** to put it in your next direction.
+2. Open **Setup → Themes** to change the look of the panel. The change is immediate, even during an update. It keeps your selections and uses no AI request.
+3. Check the individual trackers and assistants you want. A new HUD starts with Midnight and no tools checked. For a director-led scene, try Chapter, Objective, Location, Characters in scene and Subtext. For survival, add Hunger or Thirst independently.
+4. Click **Update** to read the latest reply. Switch between **Trackers** and **Assistants**. Expand a suggestion and use **Copy** to put it in your next direction.
 
-Drag the title bar to move the HUD or focus the handle and use the arrow keys. Minimize it with **−**. The panel remembers its position across chats. **Reset position** in Extensions brings it back. Tool selections are saved separately in each chat.
+Drag the title bar to move the HUD or focus the handle and use the arrow keys. Minimize it with **−**. The panel remembers its position across chats. **Reset position** in Extensions brings it back. Each chat remembers its own theme and tools.
 
-| WBU V5 setup | What it tracks |
+| Theme | Appearance |
 | --- | --- |
-| Director’s Notes · Fancy or Simple | Chapter, objective, location, date, time, weather, cast details and subtext |
-| Roleplay · Fancy or Simple | Day, objective, physical and internal state, attire, currency, ailments, hunger, thirst, location, date, time, weather, cast and world activity |
-| Roleplay · World | The roleplay fields except hunger and thirst |
-| Bare Essentials | Location, date, time, weather and cast |
-| Bare Essentials · Fancy | Bare Essentials plus chapter and objective |
+| Midnight | The moon, stars, gold trim and serif type from WBU Bare Essentials |
+| Spotlight | Director’s Notes with a violet grid, scene tiles, numbered sections and a highlighted objective |
+| Aurora | The Roleplay field journal with colour-coded panels for hunger, thirst and ailments |
+| Evergreen | The original compact teal companion style |
 
-**Standalone trackers** include World Activity, Currency, Objective, Held Items, Inventory, Pregnancy, Subtext, Health and Pose Visuals. Shared fields are requested once. Health shows bars when the model supplies percentages. Pose Visuals draws up to six figures using ten predefined poses. World Activity can suggest background events even with A-Life off. When simulation is on, the model is asked to keep those possibilities consistent with the simulated world.
+**Standalone trackers** are grouped by subject. Each checkbox controls one HUD field. Selecting a theme never enables trackers or changes what goes to the AI.
+
+| Section | Choices |
+| --- | --- |
+| Scene | Chapter, objective, location, date, time, weather, characters in scene and subtext |
+| Survival & condition | Day count, health, hunger, thirst, physical state, internal state, temporary ailments and pregnancy |
+| Equipment & world | Equipped / attire, currency, held items, inventory and world activity |
+| Visuals | Pose Visuals |
+
+The codex continues to record scene details for character and location continuity even with no HUD tools selected. Health shows bars when the model supplies percentages. Pose Visuals draws up to six figures using ten predefined poses. World Activity can suggest background events even with A-Life off. When simulation is on, the model is asked to keep those possibilities consistent with the simulated world.
 
 **Writing assistants** include Plot Director, Brainstormer, Plot Threads Tracker, Trope Spotter and Chaos Suggester. Their output and Pose Visuals stay in the HUD. The companion never adds them to the story prompt, drafts or later updates. Plot Threads Tracker checks for unresolved threads in the available story excerpts and codex each time. To use a pitch, copy it into your own direction.
 

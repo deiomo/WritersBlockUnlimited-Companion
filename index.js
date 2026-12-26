@@ -31,10 +31,15 @@ const preferences = createSettings({
 function change(patch) {
     const ctx = getContext();
     if (!ctx.chatMetadata || !ctx.getCurrentChatId()) return;
-    ctx.chatMetadata[KEY] = { ...ctx.chatMetadata[KEY], ...patch };
+    const { hudTheme, hudTools } = getOptions(ctx);
+    const next = { ...ctx.chatMetadata[KEY], hudTheme, hudTools, ...patch };
+    delete next.hudSetup;
+    ctx.chatMetadata[KEY] = next;
     const saving = ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat();
     Promise.resolve(saving).catch(error => toastr.error('Could not save codex settings or edits. ' + error.message));
-    tracker.reset();
+    // Appearance can change even while a codex update is in flight.
+    if (Object.keys(patch).length === 1 && patch.hudTheme) hud.setTheme(patch.hudTheme);
+    else tracker.reset();
 }
 
 function open() {

@@ -1,15 +1,17 @@
-import { hudKeys } from './hudData.js';
+import { hudKeys, hudPreferences } from './hudData.js';
 import { historyFor, loreFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
 import { activeRecord, applyDirector, makeStored, readTrackerReply, recentText, replayWorld, storedUpdate, trackerText } from './core.js';
 import { buildDraftRequest, buildTrackerRequest, buildWorldPrompt } from './prompt.js';
 
 export const DEFAULTS = {
-    hud: false, hudSetup: 'directorFancy', hudTools: [],
+    hud: false, hudTheme: 'midnight', hudTools: [],
     enabled: false, paused: false, frequency: 1, inject: true, alife: false, nemesis: false, news: false,
 };
 
 export function chatSettings(context, keepEnabled = false) {
-    const options = { ...DEFAULTS, ...context.chatMetadata?.wbu_codex };
+    const saved = context.chatMetadata?.wbu_codex ?? {};
+    const options = { ...DEFAULTS, ...saved, ...hudPreferences(saved) };
+    delete options.hudSetup;
     // Resolve the global preference without changing the chat's own switch.
     if (keepEnabled) options.enabled = !options.paused;
     if (!context.getCurrentChatId()) options.enabled = false;

@@ -1,22 +1,18 @@
-// WBU V5 complete setups share fields with standalone trackers. A field is
-// requested only once, even if the user also chose it as a standalone tool.
-const setting = ['location', 'date', 'time', 'weather', 'cast'];
-const director = ['chapter', 'objective', ...setting, 'subtext'];
-const roleplay = ['day', 'objective', 'physical', 'internal', 'attire', 'currency', 'ailments', ...setting, 'activity'];
-const survival = [...roleplay, 'hunger', 'thirst'];
-
-export const SETUPS = {
-    directorFancy: ["Director’s Notes · Fancy", director],
-    director: ["Director’s Notes · Simple", director],
-    roleplayFancy: ['Roleplay · Fancy', survival],
-    roleplay: ['Roleplay · Simple', survival],
-    world: ['Roleplay · World', roleplay],
-    essentials: ['Bare Essentials', setting],
-    essentialsFancy: ['Bare Essentials · Fancy', ['chapter', 'objective', ...setting]],
-    none: ['Standalone tools only', []],
+// Appearance never contributes fields to the tracker schema.
+export const THEMES = {
+    midnight: 'Midnight',
+    spotlight: 'Spotlight',
+    aurora: 'Aurora',
+    evergreen: 'Evergreen',
 };
 
-export const TRACKERS = ['activity', 'currency', 'objective', 'items', 'inventory', 'pregnancy', 'subtext', 'health', 'poses'];
+export const TRACKER_GROUPS = [
+    ['Scene', ['chapter', 'objective', 'location', 'date', 'time', 'weather', 'cast', 'subtext']],
+    ['Survival & condition', ['day', 'health', 'hunger', 'thirst', 'physical', 'internal', 'ailments', 'pregnancy']],
+    ['Equipment & world', ['attire', 'currency', 'items', 'inventory', 'activity']],
+];
+export const TRACKERS = TRACKER_GROUPS.flatMap(([, keys]) => keys);
+export const VISUALS = ['poses'];
 export const ASSISTANTS = ['plot', 'brainstorm', 'threads', 'tropes', 'chaos'];
 export const LABELS = {
     chapter: 'Chapter', objective: 'Objective', location: 'Location', date: 'Date', time: 'Time', weather: 'Weather',
@@ -48,14 +44,41 @@ const schema = {
     chaos: { curveball: 'one wild disruptive non sequitur', why: 'the drama or mayhem it unlocks' },
 };
 
-export function setupFor(options) {
-    return Object.hasOwn(SETUPS, options.hudSetup) ? SETUPS[options.hudSetup] : SETUPS.directorFancy;
+const setting = ['location', 'date', 'time', 'weather', 'cast'];
+const director = ['chapter', 'objective', ...setting, 'subtext'];
+const roleplay = ['day', 'objective', 'physical', 'internal', 'attire', 'currency', 'ailments', ...setting, 'activity'];
+const survival = [...roleplay, 'hunger', 'thirst'];
+const legacySetups = {
+    directorFancy: ['spotlight', director],
+    director: ['evergreen', director],
+    roleplayFancy: ['aurora', survival],
+    roleplay: ['evergreen', survival],
+    world: ['evergreen', roleplay],
+    essentials: ['midnight', setting],
+    essentialsFancy: ['midnight', ['chapter', 'objective', ...setting]],
+    none: ['evergreen', []],
+};
+const allTools = [...TRACKERS, ...VISUALS, ...ASSISTANTS];
+
+// Old chats implicitly used Director's Notes when the HUD was turned on.
+// Resolve this once at the settings boundary, never when switching themes.
+export function hudPreferences(saved = {}) {
+    let theme = saved.hudTheme;
+    let included = [];
+    if (!Object.hasOwn(saved, 'hudTheme') && (saved.hud || saved.hudSetup || saved.hudTools?.length)) {
+        const key = Object.hasOwn(legacySetups, saved.hudSetup) ? saved.hudSetup : 'directorFancy';
+        [theme, included] = legacySetups[key];
+    }
+    const selected = new Set([...included, ...(Array.isArray(saved.hudTools) ? saved.hudTools : [])]);
+    return {
+        hudTheme: Object.hasOwn(THEMES, theme) ? theme : 'midnight',
+        hudTools: [...selected].filter(key => allTools.includes(key)),
+    };
 }
 
 export function hudKeys(options = {}) {
-    if (!options.hud) return [];
-    const extras = Array.isArray(options.hudTools) ? options.hudTools : [];
-    return [...new Set([...setupFor(options)[1], ...[...TRACKERS, ...ASSISTANTS].filter(key => extras.includes(key))])];
+    if (!options.hud || !Array.isArray(options.hudTools)) return [];
+    return allTools.filter(key => options.hudTools.includes(key));
 }
 
 export function hudSchema(options) {
@@ -135,7 +158,8 @@ export function hudRequest(shape, rules, options) {
     if (!keys.length) return undefined;
     shape.hud = hudSchema(options);
     rules.push('Return a fresh hud snapshot in the language of the story. Use only requested keys. Carry unchanged tracked facts forward, resolve changes from prose, and use empty lists or omit unknowns. The POV is the in-story protagonist, never the invisible director. Keep each line short.');
-    if (keys.includes('hunger')) rules.push('Track ongoing hunger and thirst from intake, exertion and elapsed time. Severe starvation or dehydration can weaken the protagonist and become life-threatening. Do not invent outcomes.');
+    if (keys.includes('hunger')) rules.push('Track hunger from food intake, exertion and elapsed time. Severe starvation can weaken the protagonist and become life-threatening. Do not invent outcomes.');
+    if (keys.includes('thirst')) rules.push('Track thirst from fluid intake, exertion and elapsed time. Severe dehydration can weaken the protagonist and become life-threatening. Do not invent outcomes.');
     if (keys.includes('activity')) rules.push('Activity may include possible background developments. Keep these separate from established events and consistent with any existing world simulation.');
     if (keys.some(key => ASSISTANTS.includes(key))) rules.push('Writing assistants give optional ideas and commentary only. Keep them out of the scene, profiles and tracked facts. Pitches should be one or two sentences each. Follow the director exclusively.');
     if (keys.includes('threads')) rules.push('Identify unresolved threads from the story excerpts and established continuity. Omit resolved threads. Keep suggested payoffs in the threads field only.');
