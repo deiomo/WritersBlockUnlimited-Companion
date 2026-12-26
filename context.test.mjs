@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { connectionFor, historyFor, loreFor, SOURCE_DEFAULTS } from './context.js';
 import { createTracker } from './tracker.js';
-import { createSettings, sourceKey } from './settings.js';
+import { createSettings, sourceHelp, sourceKey } from './settings.js';
 
 const book = { entries: {
     0: { comment: 'Ari', key: ['Ari'], content: '<Ari>Wears green</Ari>', matchWholeWords: true },
@@ -133,4 +133,24 @@ test('unavailable lorebooks and context changes during lookup prevent sending in
         else await pending;
         assert.equal(sent.length, 0);
     }
+});
+
+test('menu explains which task can read books and which text triggers keyword matches', () => {
+    const help = patch => sourceHelp({ ...SOURCE_DEFAULTS, ...patch });
+    assert.equal(help({}).readers, '');
+    assert.equal(help({}).updates, '');
+    assert.equal(help({}).drafts, '');
+    const updates = help({ updateLore: 'matched', updateHistory: 1 });
+    assert.match(updates.readers, /Only codex/);
+    assert.match(updates.caption, /Select a lorebook/);
+    assert.match(updates.updates, /latest reply/);
+    const drafts = help({ draftLore: 'matched', books: ['Cast'] });
+    assert.match(drafts.readers, /Only new profiles/);
+    assert.doesNotMatch(drafts.caption, /Select a lorebook/);
+    assert.match(drafts.drafts, /your description/);
+    assert.doesNotMatch(drafts.drafts, /messages/);
+    const shared = help({ draftLore: 'matched', draftHistory: 6, updateLore: 'enabled' });
+    assert.match(shared.readers, /same books/);
+    assert.match(shared.drafts, /description or the selected messages/);
+    assert.match(shared.updates, /spoilers/);
 });

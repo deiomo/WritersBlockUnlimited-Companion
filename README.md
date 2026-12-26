@@ -6,15 +6,30 @@ A SillyTavern extension for the Writer's Block Unlimited V5 preset. It keeps a s
 
 1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 24 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
-3. Open **Connection profiles** to choose models. Turn on **Enable codex for this chat**. Configure **Chat history & lorebooks** if needed. Use **Update now** to read the latest existing reply, or continue the story.
+3. Turn on **Enable the codex for this chat**. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.4.1 keeps your connection choices and HUD selections. The previous Plot Director sharing option is ignored, even in chats where it was enabled. The HUD starts off in new chats.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.4.2 keeps your existing choices. The menu now groups chat history and lorebook access by task.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
 
+## What can the AI read?
+
+Open **Chat history & lorebooks** in the extension menu. The two sections control separate tasks in this chat. The defaults work without any setup.
+
+| Previous label | Where to find it | What it does |
+| --- | --- | --- |
+| Update history | Updating the codex & HUD → Chat messages | Sets how far back the AI reads when refreshing the codex and trackers. The default is six messages including the latest story reply. |
+| Update lorebooks | Updating the codex & HUD → Lorebook entries | Lets the AI consult selected World Info entries during an update. It leaves the books unchanged. |
+| Draft history | Creating a character or location → Chat messages | Adds recent messages to your written description when you use **+ New → Draft from brief**. It starts off. |
+| Draft lorebooks | Creating a character or location → Lorebook entries | Lets the AI use selected World Info entries when writing a profile from your description. It starts off. |
+
+For example, to create a shopkeeper who fits a city in your lorebook, leave **Chat messages** at **No chat messages** under **Creating a character or location**. Select **Keyword matches**, check the city lorebook and include the city's keyword in your description. You can leave lorebook access off for regular updates.
+
+Both tasks use relevant codex notes. **Use saved details in story replies** controls the other direction. Turn it on to give the story AI continuity notes, or off to keep the companion for your own reference.
+
 ## Floating HUD
 
-1. With the codex enabled, check **Floating HUD · trackers and writing assistants** and click **Configure HUD**.
+1. With the codex enabled, check **Show the floating HUD** and click **Configure HUD**.
 2. In **Setup**, choose a layout and any extra tools. For a director-led scene, try **Director’s Notes · Fancy** with **Plot Threads Tracker**. Pick **Standalone tools only** to build your own combination.
 3. Click **Update** to read the latest reply. Switch between **Trackers** and **Assistants**. Expand a suggestion and use **Copy** to put it in your next direction.
 
@@ -32,13 +47,13 @@ Drag the title bar to move the HUD or focus the handle and use the arrow keys. M
 
 **Writing assistants** include Plot Director, Brainstormer, Plot Threads Tracker, Trope Spotter and Chaos Suggester. Their output and Pose Visuals stay in the HUD. The companion never adds them to the story prompt, drafts or later updates. Plot Threads Tracker checks for unresolved threads in the available story excerpts and codex each time. To use a pitch, copy it into your own direction.
 
-**Share codex and tracker continuity notes** is on by default. Enabled trackers guide the next story reply. Health contributes the character’s condition and percentage, while its progress bar is purely visual. Subtext and internal state guide behavior without giving characters extra knowledge. World Activity supplies possible background events that remain unconfirmed until established in the story. Turn sharing off to use the companion for reference only. Open **Codex → Story context** to inspect the exact notes for the next reply.
+**Use saved details in story replies** is on by default. Enabled trackers guide the next story reply. Health contributes the character’s condition and percentage, while its progress bar is purely visual. Subtext and internal state guide behavior without giving characters extra knowledge. World Activity supplies possible background events that remain unconfirmed until established in the story. Turn sharing off to use the companion for reference only. Open **Codex → Story context** to inspect the exact notes for the next reply.
 
 The HUD generates its own output during the codex update. It shares the update schedule, connection profile, history and lorebook settings. Additional tools can increase token costs. Turn off matching blocks in the WBU preset if you want to avoid duplicate output in the story.
 
 ## Connections and reference material
 
-Under **Connection profiles · all chats**, choose a SillyTavern Connection Manager profile for each task. For example, use a smaller model for automatic updates and a creative writing model for character drafts. You can choose a third connection for locations. These choices leave the story connection unchanged.
+Under **AI connections**, choose a SillyTavern Connection Manager profile for each task. For example, use a smaller model for automatic updates and a creative writing model for character drafts. You can choose a third connection for locations. These choices leave the story connection unchanged.
 
 | Task | Default connection | Default chat history | Default lore access |
 | --- | --- | --- | --- |
@@ -48,12 +63,12 @@ Under **Connection profiles · all chats**, choose a SillyTavern Connection Mana
 
 **Current story connection** follows whichever connection you are currently using. **Same as codex updates** follows the update selector. If a selected profile becomes unavailable, choose a replacement in Extensions. The companion stops that request to avoid sending material to a different provider.
 
-Under **Chat history & lorebooks · this chat**, set history and lore access separately for updates and drafts. The two draft types share these source settings. All requests include relevant codex notes. The **Share codex and tracker continuity notes** switch independently controls what goes back to the story model.
+Under **Chat history & lorebooks**, set history and lore access separately for updates and drafts. The two draft types share these source settings. All requests include relevant codex notes. The **Use saved details in story replies** switch independently controls what goes back to the story model.
 
 - **History** ranges from the latest story reply alone for updates, or off for drafts, up to 100 eligible messages. The most recent messages take priority within a 60,000-character budget, with up to 5,000 characters per message. Drafts also include your brief.
-- **Matching entries** includes constant entries and entries whose literal World Info keys match the selected messages or writing brief. It respects explicit case, whole-word and secondary-key conditions. This is a local lookup, with no regex execution, probability rolls or recursive activation.
-- **Enabled entries** also allows entries without matching keywords. Matches come first, followed by constants and other enabled entries. Within each group, higher ordering values come first.
-- **World Info books** appears when either lore option is on. Check one or more books for this chat. Both tasks draw from the same selection when enabled. Choose **Refresh list** after creating or renaming a book. Disabled entries are skipped. Up to 24 entries can contribute up to 3,000 characters each, capped at 12,000 characters of lore text per request.
+- **Keyword matches** includes constant entries and entries whose literal World Info keys match the selected messages or writing brief. It respects explicit case, whole-word and secondary-key conditions. This is a local lookup, with no regex execution, probability rolls or recursive activation.
+- **Any enabled entry** also allows entries without matching keywords. Matches come first, followed by constants and other enabled entries. Within each group, higher ordering values come first.
+- **Choose lorebooks** appears when either lore option is on. Check one or more books for this chat. Both tasks draw from the same selection when enabled. Choose **Refresh list** after creating or renaming a book. Disabled entries are skipped. Up to 24 entries can contribute up to 3,000 characters each, capped at 12,000 characters of lore text per request.
 
 Only select material you want the chosen provider to receive. The selected books can include inactive World Info books and entries containing spoilers. Longer requests can increase costs or exceed your model's context window. References are read at request time. The companion never writes to the books. The model can incorporate facts from them into its generated profiles.
 
@@ -74,7 +89,7 @@ The companion uses the [Writer’s Workbench](https://github.com/deiomo/Writers-
 - **+ New** lets you write an entry yourself or give the model a brief. Try “A ferry operator who remembers everyone by their shoes.” Choose **Draft from brief**, review the fields and **Save entry**. Drafts may invent details and stay out of the story until saved.
 - **Edit** gives your changed fields priority across the chat, including swipes. Clear an edited field to return it to the tracker. **Undo edits** removes your saved version, including a manually created entry if it has no automatic record.
 - **Pin major** gives a character more space when present or mentioned. **Pin minor** keeps notes brief. **Unpin** restores automatic ranking based on recurrence, model labels and any enabled A-Life threads.
-- **Story context** shows the current continuity notes for the next normal reply. Characters and locations present or mentioned recently receive details. Other entries may appear by name. Disable **Share codex and tracker continuity notes** to keep the codex for your own reference.
+- **Story context** shows the current continuity notes for the next normal reply. Characters and locations present or mentioned recently receive details. Other entries may appear by name. Disable **Use saved details in story replies** to keep the codex for your own reference.
 
 ## Optional world systems
 

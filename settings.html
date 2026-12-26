@@ -4,79 +4,134 @@
         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content">
-        <details id="wbu-connections">
-            <summary>Connection profiles · all chats</summary>
-            <label>Codex updates
-                <select class="text_pole" data-profile="profile" id="wbu-profile"></select>
+        <div class="wbu-menu">
+            <label class="wbu-check">
+                <input type="checkbox" data-setting="enabled" aria-describedby="wbu-enable-help">
+                <strong>Enable the codex for this chat</strong>
             </label>
-            <label>Character drafts
-                <select class="text_pole" data-profile="characterProfile"></select>
-            </label>
-            <label>Location drafts
-                <select class="text_pole" data-profile="locationProfile"></select>
-            </label>
-            <small>These settings leave your story connection unchanged. Update and draft calls may cost money.</small>
-        </details>
-        <hr>
-        <label class="checkbox_label"><input type="checkbox" data-setting="enabled">Enable codex for this chat</label>
-        <div id="wbu-controls" hidden>
-            <div class="wbu-actions">
-                <button type="button" data-action="open" class="menu_button">Open codex</button>
-                <button type="button" data-action="update" class="menu_button">Update now</button>
-            </div>
-            <label class="checkbox_label"><input type="checkbox" data-setting="hud">Floating HUD · trackers and writing assistants</label>
-            <div id="wbu-hud-controls" hidden>
+            <small id="wbu-enable-help">Keep a searchable record of characters and places as you write. Each update uses a separate AI request.</small>
+            <small id="wbu-status" role="status"></small>
+            <div id="wbu-controls" hidden>
                 <div class="wbu-actions">
-                    <button type="button" data-action="hud-setup" class="menu_button">Configure HUD</button>
-                    <button type="button" data-action="hud-reset" class="menu_button">Reset position</button>
+                    <button type="button" data-action="open" class="menu_button">Open codex</button>
+                    <button type="button" data-action="update" class="menu_button">Update now</button>
                 </div>
-                <small>Choose tools in Setup, then use Update. They share the codex call and may increase token usage. Turn off matching preset blocks to avoid duplicate output.</small>
-            </div>
-            <label>Update codex and HUD
-                <select class="text_pole" data-setting="frequency">
-                    <option value="1">After each reply</option>
-                    <option value="2">Every 2 replies</option>
-                    <option value="3">Every 3 replies</option>
-                    <option value="0">Manually</option>
-                </select>
-            </label>
-            <label class="checkbox_label"><input type="checkbox" data-setting="inject">Share codex and tracker continuity notes with the story model</label>
-            <details id="wbu-context">
-                <summary>Chat history &amp; lorebooks · this chat</summary>
-                <p>Each model receives codex notes and the sources you choose here. Updates always read the latest story reply. Drafts always include your brief.</p>
-                <div class="wbu-source-grid">
-                    <label>Update history
-                        <select class="text_pole" data-source="updateHistory"></select>
+                <label class="wbu-field">When to update
+                    <select class="text_pole" data-setting="frequency">
+                        <option value="1">After each reply</option>
+                        <option value="2">Every 2 replies</option>
+                        <option value="3">Every 3 replies</option>
+                        <option value="0">Only when I click Update</option>
+                    </select>
+                </label>
+                <div class="wbu-setting">
+                    <label class="wbu-check">
+                        <input type="checkbox" data-setting="inject" aria-describedby="wbu-share-help">
+                        <strong>Use saved details in story replies</strong>
                     </label>
-                    <label>Draft history
-                        <select class="text_pole" data-source="draftHistory"></select>
-                    </label>
-                    <label>Update lorebooks
-                        <select class="text_pole" data-source="updateLore"></select>
-                    </label>
-                    <label>Draft lorebooks
-                        <select class="text_pole" data-source="draftLore"></select>
-                    </label>
+                    <small id="wbu-share-help">Send relevant codex notes and tracker details to the story AI. Preview them in Codex → Story context.</small>
                 </div>
-                <small>History uses up to 60,000 characters from visible messages. Lorebooks add up to 12,000 characters. Longer prompts can increase costs.</small>
-                <div id="wbu-choose-books" hidden>
-                    <div class="wbu-actions">
-                        <b>World Info books</b>
-                        <button type="button" data-action="reload" class="menu_button">Refresh list</button>
+                <div class="wbu-setting">
+                    <label class="wbu-check">
+                        <input type="checkbox" data-setting="hud" aria-describedby="wbu-hud-help">
+                        <strong>Show the floating HUD</strong>
+                    </label>
+                    <small id="wbu-hud-help">View trackers and writing ideas beside the chat. Assistant ideas and pose drawings stay in the HUD.</small>
+                    <div id="wbu-hud-controls" hidden>
+                        <div class="wbu-actions">
+                            <button type="button" data-action="hud-setup" class="menu_button">Configure HUD</button>
+                            <button type="button" data-action="hud-reset" class="menu_button">Reset position</button>
+                        </div>
+                        <small>Choose tools in Setup, then click Update. Disable the same tools in the preset to avoid duplicates.</small>
                     </div>
-                    <small>Only checked books are shared. Matching uses the chosen messages and any draft brief, plus constant entries. Disabled entries are skipped.</small>
-                    <div id="wbu-books"></div>
-                    <small id="wbu-book-status" role="status"></small>
                 </div>
-            </details>
-            <details>
-                <summary>Optional world systems</summary>
-                <label class="checkbox_label"><input type="checkbox" data-setting="alife">A-Life · simulate off-screen activity</label>
-                <label class="checkbox_label"><input type="checkbox" data-setting="nemesis">Nemesis · develop recurring rivals</label>
-                <label class="checkbox_label"><input type="checkbox" data-setting="news">News · record facts and rumours</label>
-                <small>Turn a system off to hide its notes and exclude them from prompts. Saved notes remain in chat history.</small>
+                <details id="wbu-context">
+                    <summary>
+                        <strong>Chat history &amp; lorebooks</strong>
+                        <small id="wbu-context-caption">Choose what the AI can read in this chat.</small>
+                    </summary>
+                    <div class="wbu-section">
+                        <div class="wbu-tasks">
+                            <section class="wbu-task" aria-labelledby="wbu-update-title">
+                                <strong id="wbu-update-title">Updating the codex &amp; HUD</strong>
+                                <small id="wbu-update-explain">Each update includes the latest story reply. Choose how many recent messages the AI can read in total.</small>
+                                <div class="wbu-fields">
+                                    <label class="wbu-field">Chat messages
+                                        <select class="text_pole" data-source="updateHistory" aria-describedby="wbu-update-explain"></select>
+                                    </label>
+                                    <label class="wbu-field">Lorebook entries
+                                        <select class="text_pole" data-source="updateLore" aria-describedby="wbu-update-lore"></select>
+                                    </label>
+                                </div>
+                                <small id="wbu-update-lore" aria-live="polite"></small>
+                            </section>
+                            <section class="wbu-task" aria-labelledby="wbu-draft-title">
+                                <strong id="wbu-draft-title">Creating a character or location</strong>
+                                <small id="wbu-draft-explain">In Codex → + New → Draft from brief, the AI writes a profile from your description. You can include recent chat for context.</small>
+                                <div class="wbu-fields">
+                                    <label class="wbu-field">Chat messages
+                                        <select class="text_pole" data-source="draftHistory" aria-describedby="wbu-draft-explain"></select>
+                                    </label>
+                                    <label class="wbu-field">Lorebook entries
+                                        <select class="text_pole" data-source="draftLore" aria-describedby="wbu-draft-lore"></select>
+                                    </label>
+                                </div>
+                                <small id="wbu-draft-lore" aria-live="polite"></small>
+                            </section>
+                        </div>
+                        <div id="wbu-choose-books" hidden>
+                            <div class="wbu-actions">
+                                <strong>Choose lorebooks</strong>
+                                <button type="button" data-action="reload" class="menu_button">Refresh list</button>
+                            </div>
+                            <small id="wbu-book-use"></small>
+                            <small id="wbu-book-status" role="status"></small>
+                            <div id="wbu-books"></div>
+                        </div>
+                        <small>Both tasks use relevant codex notes. The AI can read selected lorebooks (World Info) without changing them. More context can increase costs.</small>
+                    </div>
+                </details>
+                <details id="wbu-simulation">
+                    <summary>
+                        <strong>Optional world systems</strong>
+                        <small>Off-screen events, rivals and news for this chat.</small>
+                    </summary>
+                    <div class="wbu-section">
+                        <div class="wbu-setting">
+                            <label class="wbu-check"><input type="checkbox" data-setting="alife" aria-describedby="wbu-life-help"><strong>A-Life</strong></label>
+                            <small id="wbu-life-help">Suggest what characters might do while they’re away from the scene.</small>
+                        </div>
+                        <div class="wbu-setting">
+                            <label class="wbu-check"><input type="checkbox" data-setting="nemesis" aria-describedby="wbu-rival-help"><strong>Nemesis</strong></label>
+                            <small id="wbu-rival-help">Let recurring rivals remember setbacks and plan their next move.</small>
+                        </div>
+                        <div class="wbu-setting">
+                            <label class="wbu-check"><input type="checkbox" data-setting="news" aria-describedby="wbu-news-help"><strong>News</strong></label>
+                            <small id="wbu-news-help">Collect reports from the story and label them as facts or rumours.</small>
+                        </div>
+                        <small>Turn a system off to hide its notes and stop sharing them. Saved notes stay in this chat.</small>
+                    </div>
+                </details>
+            </div>
+            <details id="wbu-connections">
+                <summary>
+                    <strong>AI connections</strong>
+                    <small>Choose which AI handles each task in all chats.</small>
+                </summary>
+                <div class="wbu-section">
+                    <small>Your story keeps its current connection. Choose saved SillyTavern profiles below to use a different AI for companion tasks.</small>
+                    <label class="wbu-field">Update the codex &amp; HUD
+                        <select class="text_pole" data-profile="profile" id="wbu-profile"></select>
+                    </label>
+                    <label class="wbu-field">Create a character
+                        <select class="text_pole" data-profile="characterProfile"></select>
+                    </label>
+                    <label class="wbu-field">Create a location
+                        <select class="text_pole" data-profile="locationProfile"></select>
+                    </label>
+                    <small>Each provider receives the notes and sources you allow for that task. Requests may cost money.</small>
+                </div>
             </details>
         </div>
-        <small id="wbu-status" role="status"></small>
     </div>
 </div>

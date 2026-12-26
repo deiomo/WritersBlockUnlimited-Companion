@@ -10,6 +10,27 @@ export function sourceKey(ctx) {
     return JSON.stringify([ctx.groupId ?? null, avatar ?? null, ctx.getCurrentChatId()]);
 }
 
+// Describe the same inputs that historyFor and loreFor pass to the model.
+export function sourceHelp(sources) {
+    const updates = sources.updateLore !== 'off';
+    const drafts = sources.draftLore !== 'off';
+    const readers = updates && drafts ? 'Updates and new profiles use the same books.'
+        : updates ? 'Only codex and HUD updates use these books.' : 'Only new profiles use these books.';
+    function describe(mode, matchText) {
+        if (mode === 'matched') return 'Uses entries marked as constant, plus entries whose keywords match ' + matchText + '.';
+        if (mode === 'enabled') return 'The AI can read enabled entries even without a keyword match. This can reveal spoilers.';
+        return '';
+    }
+    return {
+        caption: (updates || drafts) && !sources.books.length
+            ? 'Select a lorebook or turn lorebook access off.'
+            : 'Choose what the AI can read in this chat.',
+        updates: describe(sources.updateLore, sources.updateHistory === 1 ? 'the latest reply' : 'the selected messages'),
+        drafts: describe(sources.draftLore, sources.draftHistory ? 'your description or the selected messages' : 'your description'),
+        readers: updates || drafts ? readers : '',
+    };
+}
+
 export function createSettings({ getContext, settings, save, listBooks, reset }) {
     const profiles = () => settings.connectionManager?.profiles ?? [];
     const values = () => settings[KEY] ?? {};
@@ -72,7 +93,9 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
                 saveSources({ books: [...books] });
                 status.textContent = books.size ? '' : 'Select at least one book.';
             });
-            row.append(input, name + (available.includes(name) ? '' : ' (unavailable)'));
+            const title = document.createElement('span');
+            title.textContent = name + (available.includes(name) ? '' : ' (unavailable)');
+            row.append(input, title);
             list.append(row);
         }
         status.textContent = error || (!available.length ? 'No World Info books found.' : selected.length ? '' : 'Select at least one book.');
@@ -82,8 +105,12 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
         if (!root) return;
         const sources = getSources();
         for (const input of root.querySelectorAll('[data-source]')) input.value = sources[input.dataset.source];
-        const panel = root.querySelector('#wbu-choose-books');
-        panel.hidden = sources.updateLore === 'off' && sources.draftLore === 'off';
+        const help = sourceHelp(sources);
+        root.querySelector('#wbu-context-caption').textContent = help.caption;
+        root.querySelector('#wbu-update-lore').textContent = help.updates;
+        root.querySelector('#wbu-draft-lore').textContent = help.drafts;
+        root.querySelector('#wbu-book-use').textContent = help.readers;
+        root.querySelector('#wbu-choose-books').hidden = !help.readers;
     }
 
     function loadIfOpen() {
@@ -109,15 +136,15 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
             const key = select.dataset.source;
             const history = key.endsWith('History');
             if (history) {
-                if (key === 'draftHistory') select.add(new Option('Off', '0'));
+                if (key === 'draftHistory') select.add(new Option('No chat messages', '0'));
                 for (const n of [1, 3, 6, 12, 24, 50, 100]) {
-                    const title = n === 1 ? (key === 'updateHistory' ? 'Latest reply only' : 'Latest message') : n + ' messages';
+                    const title = n === 1 ? (key === 'updateHistory' ? 'Latest reply only' : 'Latest message') : 'Last ' + n + ' messages';
                     select.add(new Option(title, String(n)));
                 }
             } else {
-                select.add(new Option('Off', 'off'));
-                select.add(new Option('Matching entries', 'matched'));
-                select.add(new Option('Enabled entries', 'enabled'));
+                select.add(new Option('No entries', 'off'));
+                select.add(new Option('Keyword matches', 'matched'));
+                select.add(new Option('Any enabled entry', 'enabled'));
             }
             select.addEventListener('change', () => {
                 saveSources({ [key]: history ? Number(select.value) : select.value });
