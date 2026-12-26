@@ -8,7 +8,7 @@ A SillyTavern extension for keeping characters, places and trackers consistent a
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
 3. Check **Keep codex on across chats** to enable it everywhere, or **Enable the codex for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.8.0 keeps existing chats in Director mode with no additional token limit. Previous field edits appear as locks. Older HUD layouts still convert to individual selections. Catch-up runs only when you start it.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.8.1 adds optional settings for new chats with the same character. Each character starts with this option off. Your existing chats retain their settings.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
 
@@ -54,6 +54,18 @@ For example, if a character is healthy at the bridge and later gets injured at t
 - **Choose an update schedule**. With manual or less frequent updates, the HUD shows the most recent tracked reply that remains. Select **After each reply** for the finest automatic history. Repeating an update on one reply replaces its automatic record.
 
 Old manual profiles, edits and pins saved before version 0.6.0 have no recorded message position. They form the starting point of that chat, as do entries you create before the first message. Rewinding changes the story data while keeping your current settings, including HUD tools, connection profiles and lorebook access.
+
+## Reuse settings for new chats with the same character
+
+1. Open a one-on-one chat and set it up the way you like. In **Chat history & lorebooks**, select your lorebooks and choose what updates and profile drafts may read.
+2. Check **Reuse settings for new chats with [character name]** near the top of the companion menu. The saved book count appears below the checkbox.
+3. Start a new chat with that card. It gets its own copy of your settings, including the selected lorebooks, their access rules and history limits, local enable switch, play mode, update schedule, story sharing, token budget, HUD theme and tools, and optional world systems.
+
+The new story starts with a fresh codex. Profiles, field locks, pins, message history, tracker values, simulation events and a temporary pause stay with the old chat. Creating the chat makes no AI request. Your normal update schedule applies to new replies.
+
+Changing a setting while reuse is on updates that preference for future chats with this card. Book selections and their two access rules are saved together. Opening a previous chat leaves it and your defaults unchanged. If its setup differs, **Use this chat’s full setup instead** replaces the saved defaults with its settings. Uncheck the option to forget the defaults without changing existing chats.
+
+The option uses the character card’s avatar filename, so two cards can have the same display name. Group chats are excluded. The companion follows SillyTavern’s card rename and delete events. Keep the original card if you want its settings to carry over.
 
 ## Switching characters and chats
 
@@ -177,7 +189,7 @@ The model develops these during codex updates. Simulated possibilities are label
 
 ## Model calls and storage
 
-Cross-chat activation, AI connection preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Renaming a chat can reset its source selection. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
+Cross-chat activation, character defaults, AI connection preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Renaming a chat can reset its source selection. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
 
 Automatic updates are stored in `message.extra.wbu_codex` and the current swipe. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual changes are stored in `message.extra.wbu_director` and the active swipe. Starting entries and per-chat switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
 

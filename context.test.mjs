@@ -165,3 +165,144 @@ test('lorebook search matches partial names, accents, literal symbols and select
     assert.equal(bookFilter(' ', false)(title, false), true);
     assert.equal(bookFilter('東京', false)(searchText('東京の本'), false), true);
 });
+
+function characterHost() {
+    const ctx = {
+        characters: [{ avatar: 'pilot.png', name: 'Ari' }, { avatar: 'other.png', name: 'Ari' }],
+        characterId: 0, groupId: null, chat: [{ mes: 'Hello' }], chatMetadata: { integrity: 'original' },
+        id: 'first', getCurrentChatId: () => ctx.id,
+        saves: 0, saveMetadata: async () => { ctx.saves++; },
+    };
+    const settings = { wbu_codex: { profile: 'writer', sources: {} } };
+    const connect = () => createSettings({ settings, getContext: () => ctx, save: () => {} });
+    function open(id) {
+        ctx.id = id;
+        ctx.chatMetadata = { integrity: id };
+    }
+    return { ctx, settings, connect, open };
+}
+
+test('character defaults copy preferences and lore access once, never story state or a chat pause', async () => {
+    const { ctx, settings, connect, open } = characterHost();
+    const ui = connect();
+    const setup = {
+        enabled: true, mode: 'roleplay', frequency: 3, tokenBudget: 530, inject: false,
+        hud: true, hudTheme: 'aurora', hudTools: ['hunger', 'thirst', 'plot'], alife: true, news: true, nemesis: false,
+    };
+    ctx.chatMetadata.wbu_codex = { ...setup, paused: true, changes: [{ name: 'Secret' }], edits: { npcs: {} }, pins: { ari: 'major' } };
+    const sources = { books: ['Cast', 'Places'], updateHistory: 12, draftHistory: 3, updateLore: 'matched', draftLore: 'enabled' };
+    settings.wbu_codex.sources[sourceKey(ctx)] = sources;
+    settings.wbu_codex.keepEnabled = true;
+    ui.remember(true);
+    assert.equal(ctx.saves, 0);
+    open('second');
+    const reload = connect();
+    assert.equal(await reload.inherit(), true);
+    assert.deepEqual(ctx.chatMetadata, { integrity: 'second', wbu_codex: setup });
+    assert.deepEqual(reload.getSources(), sources);
+    assert.equal(await reload.inherit(), false);
+    assert.equal(ctx.saves, 1);
+    ctx.chatMetadata.wbu_codex.hudTools.push('health');
+    reload.getSources().books.pop();
+    assert.equal(sources.books.length, 2);
+    open('third');
+    assert.equal(await reload.inherit(), true);
+    assert.deepEqual(ctx.chatMetadata.wbu_codex, setup);
+    assert.deepEqual(reload.getSources(), sources);
+    assert.equal(settings.wbu_codex.profile, 'writer');
+});
+
+test('defaults follow avatar identity, exclude groups and unselected cards, and can be removed', async () => {
+    const { ctx, connect, open } = characterHost();
+    const ui = connect();
+    assert.equal(await ui.inherit(), false);
+    ui.remember(true);
+    open('new');
+    ctx.characterId = 1;
+    assert.equal(await ui.inherit(), false);
+    ctx.characters.reverse();
+    ctx.groupId = 'group';
+    assert.equal(await ui.inherit(), false);
+    ctx.groupId = null;
+    ctx.characters[1].avatar = '';
+    assert.equal(await ui.inherit(), false);
+    ctx.characters[1].avatar = 'pilot.png';
+    assert.equal(await ui.inherit(), true);
+    ui.remember(false);
+    open('another');
+    assert.equal(await ui.inherit(), false);
+    ui.remember(true);
+    ui.moveCard('pilot.png', 'renamed.png');
+    ctx.characters[1].avatar = 'renamed.png';
+    open('next');
+    assert.equal(await ui.inherit(), true);
+    ui.moveCard('renamed.png');
+    open('last');
+    assert.equal(await ui.inherit(), false);
+});
+
+test('existing chat data and local access rules take precedence over defaults', async () => {
+    const { ctx, settings, connect, open } = characterHost();
+    const ui = connect();
+    settings.wbu_codex.sources[sourceKey(ctx)] = { updateLore: 'enabled', books: ['Original'] };
+    ui.remember(true);
+    open('existing');
+    ctx.chatMetadata.wbu_codex = { mode: 'director' };
+    assert.equal(await ui.inherit(), false);
+    assert.deepEqual(ui.getSources(), SOURCE_DEFAULTS);
+    open('restricted');
+    settings.wbu_codex.sources[sourceKey(ctx)] = { updateLore: 'off' };
+    assert.equal(await ui.inherit(), false);
+    open('cleared');
+    ctx.chatMetadata.tainted = true;
+    ctx.chat = [];
+    assert.equal(await ui.inherit(), false);
+    open('old');
+    ctx.chat = [{ mes: 'Greeting' }, { is_user: true, mes: 'Hi' }];
+    assert.equal(await ui.inherit(), false);
+    assert.equal(ctx.saves, 0);
+});
+
+test('only changed preferences become defaults, with lore permissions tied to their own book selection', async () => {
+    const { ctx, settings, connect, open } = characterHost();
+    const ui = connect();
+    settings.wbu_codex.sources[sourceKey(ctx)] = { updateLore: 'matched', books: ['Cast'] };
+    ctx.chatMetadata.wbu_codex = { enabled: true, hud: true, hudSetup: 'roleplayFancy' };
+    ui.remember(true);
+    open('old');
+    ctx.chatMetadata.wbu_codex = { mode: 'roleplay', hud: false, paused: true };
+    ui.rememberChanges({ mode: 'roleplay', paused: true });
+    settings.wbu_codex.sources[sourceKey(ctx)] = { draftHistory: 6 };
+    ui.rememberChanges({ draftHistory: 6 }, 'sources');
+    open('new');
+    await ui.inherit();
+    assert.equal(ctx.chatMetadata.wbu_codex.mode, 'roleplay');
+    assert.equal(ctx.chatMetadata.wbu_codex.hudTheme, 'aurora');
+    assert.ok(ctx.chatMetadata.wbu_codex.hudTools.includes('hunger'));
+    assert.equal(ctx.chatMetadata.wbu_codex.enabled, true);
+    assert.equal(ctx.chatMetadata.wbu_codex.paused, undefined);
+    assert.equal(ui.getSources().draftHistory, 6);
+    assert.deepEqual(ui.getSources().books, ['Cast']);
+    settings.wbu_codex.sources[sourceKey(ctx)] = { draftLore: 'enabled', books: ['Port'] };
+    ui.rememberChanges({ books: ['Port'] }, 'sources');
+    open('next');
+    await ui.inherit();
+    assert.deepEqual(ui.getSources().books, ['Port']);
+    assert.equal(ui.getSources().updateLore, 'off');
+    assert.equal(ui.getSources().draftLore, 'enabled');
+});
+
+test('failed inheritance rolls back the target chat and its local permissions without losing defaults', async () => {
+    const { ctx, settings, connect, open } = characterHost();
+    const ui = connect();
+    settings.wbu_codex.sources[sourceKey(ctx)] = { updateLore: 'matched', books: ['Cast'] };
+    ui.remember(true);
+    open('new');
+    ctx.saveMetadata = async () => { throw Error('offline'); };
+    await assert.rejects(ui.inherit(), /offline/);
+    assert.deepEqual(ctx.chatMetadata, { integrity: 'new' });
+    assert.deepEqual(ui.getSources(), SOURCE_DEFAULTS);
+    ctx.saveMetadata = async () => {};
+    assert.equal(await ui.inherit(), true);
+    assert.deepEqual(ui.getSources().books, ['Cast']);
+});

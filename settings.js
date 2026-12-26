@@ -1,7 +1,26 @@
+import { chatSettings } from './tracker.js';
 import { connectionFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
 
 const INHERIT = '__wbu_inherit__';
 const KEY = 'wbu_codex';
+
+// Only explicit preferences cross the chat boundary. Never copy a chat's
+// director edits, pins, timeline records, pause flag or arbitrary metadata.
+const chatFields = ['enabled', 'mode', 'frequency', 'inject', 'tokenBudget', 'hud', 'hudTheme', 'hudTools', 'alife', 'nemesis', 'news'];
+const sourceFields = Object.keys(SOURCE_DEFAULTS);
+const loreFields = ['books', 'updateLore', 'draftLore'];
+const pick = (obj, keys) => structuredClone(Object.fromEntries(keys.map(key => [key, obj[key]])));
+
+// A numeric character index can change when another card is added or removed.
+function cardKey(avatar) {
+    return typeof avatar === 'string' && avatar.trim() ? 'card:' + avatar : null;
+}
+
+function currentCard(ctx) {
+    if (ctx.groupId != null && ctx.groupId !== '') return null;
+    if (!ctx.getCurrentChatId() || ctx.characterId == null) return null;
+    return cardKey(ctx.characters?.[ctx.characterId]?.avatar);
+}
 
 // Search titles locally. Typing never reads entries or changes permissions.
 export function searchText(value) {
@@ -44,11 +63,109 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
     let bookRows = [];
     let search, selectedOnly, clearSearch;
 
+    function snapshot() {
+        // Resolve legacy HUD settings but leave global enable independent.
+        return { chat: pick(chatSettings(getContext()), chatFields), sources: pick(getSources(), sourceFields) };
+    }
+
+    function remember(enabled) {
+        const key = currentCard(getContext());
+        if (!key) return;
+        const defaults = { ...values().characterDefaults };
+        if (enabled) defaults[key] = snapshot();
+        else delete defaults[key];
+        settings[KEY] = { ...values(), characterDefaults: defaults };
+        save();
+        syncCharacter();
+    }
+
+    function moveCard(oldAvatar, newAvatar) {
+        const oldKey = cardKey(oldAvatar);
+        const newKey = cardKey(newAvatar);
+        const defaults = { ...values().characterDefaults };
+        if (!oldKey || !defaults[oldKey] || oldKey === newKey) return;
+        if (newKey) defaults[newKey] = defaults[oldKey];
+        delete defaults[oldKey];
+        settings[KEY] = { ...values(), characterDefaults: defaults };
+        save();
+        syncCharacter();
+    }
+
+    // Only explicit user changes update the defaults. Browsing an older chat
+    // must never replace the last selected HUD, books or other preferences.
+    function rememberChanges(patch, section = 'chat') {
+        const key = currentCard(getContext());
+        const defaults = values().characterDefaults;
+        if (!key || !defaults?.[key]) return;
+        const allowed = section === 'chat' ? chatFields : sourceFields;
+        const changed = Object.keys(patch).filter(k => allowed.includes(k));
+        if (!changed.length) return;
+        // Keep book access attached to the selection it was granted for.
+        if (changed.some(k => loreFields.includes(k))) {
+            for (const field of loreFields) if (!changed.includes(field)) changed.push(field);
+        }
+        const saved = defaults[key];
+        const next = { ...saved, [section]: { ...saved[section], ...pick(snapshot()[section], changed) } };
+        settings[KEY] = { ...values(), characterDefaults: { ...defaults, [key]: next } };
+        // saveSources already saves the full settings and redraws the menu.
+        if (section === 'chat') {
+            save();
+            syncCharacter();
+        }
+    }
+
+    async function inherit() {
+        const ctx = getContext();
+        const key = currentCard(ctx);
+        const saved = key && values().characterDefaults?.[key];
+        const metadata = ctx.chatMetadata;
+        if (!saved || !metadata || metadata.tainted || ctx.chat.length > 1 || ctx.chat[0]?.is_user) return false;
+        const id = sourceKey(ctx);
+        if (Object.hasOwn(metadata, KEY) || Object.hasOwn(values().sources ?? {}, id)) return false;
+        const copy = pick(saved.chat, chatFields);
+        const sources = pick(saved.sources, sourceFields);
+        metadata[KEY] = copy;
+        settings[KEY] = { ...values(), sources: { ...values().sources, [id]: sources } };
+        try {
+            await (ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat());
+        } catch (error) {
+            if (metadata[KEY] === copy) delete metadata[KEY];
+            if (values().sources?.[id] === sources) {
+                const remaining = { ...values().sources };
+                delete remaining[id];
+                settings[KEY] = { ...values(), sources: remaining };
+            }
+            throw error;
+        }
+        save();
+        return sourceKey(getContext()) === id;
+    }
+
+    function syncCharacter() {
+        if (!root) return;
+        const ctx = getContext();
+        const key = currentCard(ctx);
+        root.querySelector('#wbu-character-defaults').hidden = !key;
+        if (!key) return;
+        const saved = values().characterDefaults?.[key];
+        root.querySelector('#wbu-card-name').textContent = ctx.characters[ctx.characterId].name || 'this character';
+        root.querySelector('#wbu-remember').checked = Boolean(saved);
+        const differs = (fields, defaults, current) => fields.some(k => JSON.stringify(defaults[k]) !== JSON.stringify(current[k]));
+        const different = saved && (differs(chatFields, saved.chat, chatSettings(ctx))
+            || differs(sourceFields, saved.sources, getSources()));
+        root.querySelector('[data-action="replace-defaults"]').hidden = !different;
+        const count = saved?.sources.books.length;
+        root.querySelector('#wbu-default-summary').textContent = !saved ? ''
+            : count + (count === 1 ? ' lorebook selected. ' : ' lorebooks selected. ')
+                + (different ? 'This chat differs from the saved setup.' : 'Changes here update future chats.');
+    }
+
     function saveSources(patch) {
         const ctx = getContext();
         if (!ctx.getCurrentChatId()) return;
         const sources = { ...values().sources, [sourceKey(ctx)]: { ...getSources(), ...patch } };
         settings[KEY] = { ...values(), sources };
+        rememberChanges(patch, 'sources');
         save();
         reset();
     }
@@ -142,6 +259,7 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
 
     function sync() {
         if (!root) return;
+        syncCharacter();
         const sources = getSources();
         for (const input of root.querySelectorAll('[data-source]')) input.value = sources[input.dataset.source];
         const help = sourceHelp(sources);
@@ -158,6 +276,8 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
 
     function bind(container) {
         root = container;
+        root.querySelector('#wbu-remember').addEventListener('change', e => remember(e.target.checked));
+        root.querySelector('[data-action="replace-defaults"]').addEventListener('click', () => remember(true));
         search = root.querySelector('#wbu-book-query');
         selectedOnly = root.querySelector('#wbu-selected-only');
         clearSearch = root.querySelector('[data-action="clear-search"]');
@@ -226,5 +346,5 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
         sync();
         loadIfOpen();
     }
-    return { bind, sync, chatChanged, getProfile, getSources };
+    return { bind, sync, chatChanged, getProfile, getSources, remember, rememberChanges, inherit, moveCard };
 }

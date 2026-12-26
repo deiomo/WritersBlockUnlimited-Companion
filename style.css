@@ -411,6 +411,16 @@
     margin-bottom: 12px;
 }
 
+#wbu-settings #wbu-default-summary {
+    margin-inline-start: calc(1.08em + 12px);
+    color: var(--wbu-ink);
+    opacity: 1;
+}
+#wbu-settings [data-action="replace-defaults"] {
+    margin-top: 6px;
+    width: 100%;
+}
+
 /* Floating WBU desk */
 #wbu-hud {
     --wh-ink: #f4f1e9;

@@ -35,6 +35,7 @@ function change(patch) {
     const next = { ...ctx.chatMetadata[KEY], hudTheme, hudTools, ...patch };
     delete next.hudSetup;
     ctx.chatMetadata[KEY] = next;
+    preferences.rememberChanges(patch);
     const saving = ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat();
     Promise.resolve(saving).catch(error => toastr.error('Could not save codex settings or edits. ' + error.message));
     // Appearance can change even while a codex update is in flight.
@@ -126,6 +127,16 @@ function updateBatchControls(enabled, busy, status, batch) {
     }
 }
 
+async function applyCharacterDefaults() {
+    try {
+        if (!await preferences.inherit()) return;
+        preferences.chatChanged();
+        tracker.reset();
+    } catch (error) {
+        toastr.error('Could not save this character’s settings in the new chat. ' + error.message);
+    }
+}
+
 async function init() {
     const response = await fetch(new URL('./settings.html', import.meta.url));
     if (!response.ok) throw new Error('Could not load WBU Companion settings.');
@@ -167,7 +178,12 @@ async function init() {
         hud.clear();
         preferences.chatChanged();
         tracker.reset();
+        // With no greeting, SillyTavern only emits CHAT_CHANGED.
+        if (getContext().chat?.length === 0) return applyCharacterDefaults();
     });
+    if (event_types.CHAT_CREATED) eventSource.on(event_types.CHAT_CREATED, applyCharacterDefaults);
+    if (event_types.CHARACTER_RENAMED) eventSource.on(event_types.CHARACTER_RENAMED, preferences.moveCard);
+    if (event_types.CHARACTER_DELETED) eventSource.on(event_types.CHARACTER_DELETED, data => preferences.moveCard(data?.character?.avatar));
     eventSource.on(event_types.MESSAGE_RECEIVED, tracker.received);
     for (const name of ['MESSAGE_EDITED', 'MESSAGE_DELETED', 'MESSAGE_SWIPE_DELETED']) {
         if (event_types[name]) eventSource.on(event_types[name], tracker.reset);

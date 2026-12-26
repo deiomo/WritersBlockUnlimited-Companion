@@ -9,7 +9,7 @@
                 <input type="checkbox" id="wbu-keep-enabled" aria-describedby="wbu-enable-help">
                 <strong>Keep codex on across chats</strong>
             </label>
-            <small id="wbu-enable-help">Stay on when switching characters or chats. Each story keeps its own notes and lorebooks. Turn off to use individual chat settings.</small>
+            <small id="wbu-enable-help">Enable the codex for all chats and characters. Each story keeps its own notes.</small>
             <label class="wbu-check" id="wbu-local-enable">
                 <input type="checkbox" data-setting="enabled">
                 <strong>Enable the codex for this chat</strong>
@@ -18,6 +18,15 @@
                 <input type="checkbox" data-setting="paused">
                 <strong>Pause the codex in this chat</strong>
             </label>
+            <div class="wbu-setting" id="wbu-character-defaults" hidden>
+                <label class="wbu-check">
+                    <input type="checkbox" id="wbu-remember" aria-describedby="wbu-remember-help">
+                    <strong>Reuse settings for new chats with <span id="wbu-card-name"></span></strong>
+                </label>
+                <small id="wbu-remember-help">Remember selected lorebooks, access rules, HUD tools and chat settings. Each new story starts with a fresh codex.</small>
+                <small id="wbu-default-summary" role="status"></small>
+                <button type="button" class="menu_button" data-action="replace-defaults" hidden>Use this chat’s full setup instead</button>
+            </div>
             <small id="wbu-status" role="status"></small>
             <div id="wbu-controls" hidden>
                 <div class="wbu-actions">
