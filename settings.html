@@ -24,6 +24,13 @@
                     <button type="button" data-action="open" class="menu_button">Open codex</button>
                     <button type="button" data-action="update" class="menu_button">Update now</button>
                 </div>
+                <label class="wbu-field">How do you play?
+                    <select class="text_pole" data-setting="mode" aria-describedby="wbu-mode-help">
+                        <option value="director">Director · I guide the story</option>
+                        <option value="roleplay">Roleplay · I play a character</option>
+                    </select>
+                </label>
+                <small id="wbu-mode-help"></small>
                 <label class="wbu-field">When to update
                     <select class="text_pole" data-setting="frequency">
                         <option value="1">After each reply</option>
@@ -33,12 +40,39 @@
                     </select>
                 </label>
                 <small>Each update uses a separate AI request. Switching chats alone won’t run an update.</small>
+                <details id="wbu-catch-up">
+                    <summary><strong>Catch up on earlier replies</strong><small id="wbu-missing"></small></summary>
+                    <div class="wbu-section">
+                        <small>Read untracked story replies from oldest to newest using your update connection, history and lorebook settings. Each reply costs one AI request. Saved replies and the opening greeting are skipped.</small>
+                        <label class="wbu-field">Replies per batch
+                            <select id="wbu-batch" class="text_pole">
+                                <option value="1">1 reply</option>
+                                <option value="5" selected>5 replies</option>
+                                <option value="10">10 replies</option>
+                                <option value="25">25 replies</option>
+                                <option value="0">All remaining replies</option>
+                            </select>
+                        </label>
+                        <progress hidden id="wbu-progress" aria-label="Catch-up progress"></progress>
+                        <div class="wbu-actions">
+                            <button class="menu_button" type="button" data-action="catch-up"></button>
+                            <button class="menu_button" type="button" data-action="stop-batch" hidden>Stop after this reply</button>
+                        </div>
+                        <small id="wbu-batch-status" role="status"></small>
+                    </div>
+                </details>
                 <div class="wbu-setting">
                     <label class="wbu-check">
                         <input type="checkbox" data-setting="inject" aria-describedby="wbu-share-help">
                         <strong>Use saved details in story replies</strong>
                     </label>
                     <small id="wbu-share-help">Send relevant codex notes and tracker details to the story AI. Preview them in Codex → Story context.</small>
+                    <div id="wbu-budget">
+                        <label class="wbu-field">Story context budget (tokens)
+                            <input class="text_pole" type="number" data-setting="tokenBudget" min="0" max="100000" step="1" inputmode="numeric">
+                        </label>
+                        <small>0 keeps the full notes. A limit trims what the story AI receives. Your saved profiles stay intact.</small>
+                    </div>
                 </div>
                 <div class="wbu-setting">
                     <label class="wbu-check">

@@ -22,10 +22,10 @@ export function connectionFor(task, settings, profiles) {
 }
 
 // Keep a contiguous window of the newest eligible excerpts in chronological order.
-export function historyFor(chat, end, count, draft = false) {
+export function historyFor(chat, end, count, draft = false, mode) {
     const fallback = draft ? 0 : 6;
     const limit = Number.isInteger(count) ? Math.min(100, Math.max(draft ? 0 : 1, count)) : fallback;
-    const recent = recentText(chat, end, limit);
+    const recent = recentText(chat, end, limit, mode);
     let remaining = 60000;
     for (let i = recent.length - 1; i >= 0; i--) {
         if (recent[i].text.length > remaining) return recent.slice(i + 1);

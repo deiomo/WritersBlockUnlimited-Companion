@@ -208,7 +208,8 @@ export function createHud({ change, update, position, savePosition }) {
     const emblem = el('span', 'wh-brand');
     const title = el('div', 'wh-title');
     const caption = el('small');
-    title.append(caption, el('strong', '', 'Director’s desk'));
+    const heading = el('strong');
+    title.append(caption, heading);
     handle.append(emblem, title);
     const refresh = button('Update', update, 'Update codex and HUD');
     const minimize = button('−', () => {
@@ -285,6 +286,7 @@ export function createHud({ change, update, position, savePosition }) {
         if (!last) return;
         const { options, world, busy, status, index } = last;
         setTheme(options.hudTheme);
+        heading.textContent = options.mode === 'roleplay' ? 'Player’s journal' : 'Director’s desk';
         const scroll = content.scrollTop;
         const focus = content.contains(document.activeElement) ? document.activeElement.value : null;
         if (!panel.isConnected) document.body.append(panel);

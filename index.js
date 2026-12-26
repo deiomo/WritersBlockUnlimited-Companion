@@ -47,7 +47,8 @@ function open() {
     popup?.close();
     popup = openCodex({
         getWorld: () => tracker.compute().world, getOptions: tracker.directorOptions,
-        change: tracker.saveDirector, draft: tracker.draft, getPrompt: tracker.prompt,
+        change: tracker.saveDirector, draft: tracker.draft, getPreview: tracker.preview,
+        timeline: tracker.timeline, historyAt: tracker.historyAt,
     });
 }
 
@@ -66,7 +67,7 @@ const tracker = createTracker({
     getSources: preferences.getSources,
     loadBook,
     setPrompt: text => getContext().setExtensionPrompt(KEY, text, extension_prompt_types.IN_CHAT, 1, false, extension_prompt_roles.SYSTEM),
-    render(options, world, status, busy, lastTracked) {
+    render(options, world, status, busy, lastTracked, batch) {
         if (!root) return;
         preferences.sync();
         const across = keepEnabled();
@@ -87,12 +88,43 @@ const tracker = createTracker({
         }
         root.querySelector('[data-action="update"]').disabled = busy;
         root.querySelector('#wbu-status').textContent = active ? status : 'Open a chat to use the codex.';
+        root.querySelector('#wbu-mode-help').textContent = options.mode === 'roleplay'
+            ? 'Your messages count as character speech and actions. Use OOC: for an aside.'
+            : 'Your messages guide the scene. The codex records what happens in the story.';
+        root.querySelector('#wbu-budget').hidden = !options.inject;
+        updateBatchControls(options.enabled, busy, status, batch);
         root.querySelector('#wbu-hud-controls').hidden = !options.hud;
         hud.render(options, world, status, busy, lastTracked);
         renderBar(world, status, busy, open, () => tracker.update());
         popup?.refresh();
     },
 });
+
+function batchSize() {
+    const remaining = tracker.timeline().missing.length;
+    return Math.min(remaining, Number(root.querySelector('#wbu-batch').value) || remaining);
+}
+
+function updateBatchControls(enabled, busy, status, batch) {
+    if (!enabled) return;
+    const remaining = tracker.timeline().missing.length;
+    const start = root.querySelector('[data-action="catch-up"]');
+    const stop = root.querySelector('[data-action="stop-batch"]');
+    const progress = root.querySelector('#wbu-progress');
+    const select = root.querySelector('#wbu-batch');
+    const count = Math.min(remaining, Number(select.value) || remaining);
+    root.querySelector('#wbu-missing').textContent = remaining ? remaining + (remaining === 1 ? ' reply' : ' replies') + ' without an update' : 'All caught up';
+    root.querySelector('#wbu-batch-status').textContent = status;
+    start.textContent = count ? 'Start · ' + count + (count === 1 ? ' AI request' : ' AI requests') : 'No missing replies';
+    start.hidden = Boolean(batch);
+    select.disabled = start.disabled = busy || !remaining;
+    stop.hidden = progress.hidden = !batch;
+    if (batch) {
+        progress.max = batch.total;
+        progress.value = batch.done;
+        stop.disabled = batch.stop;
+    }
+}
 
 async function init() {
     const response = await fetch(new URL('./settings.html', import.meta.url));
@@ -106,10 +138,24 @@ async function init() {
         tracker.reset();
     });
     for (const input of root.querySelectorAll('[data-setting]')) {
-        input.addEventListener('change', () => change({
-            [input.dataset.setting]: input.type === 'checkbox' ? input.checked : Number(input.value),
-        }));
+        input.addEventListener('change', () => {
+            const setting = input.dataset.setting;
+            if (input.type === 'number' && (!input.value || !input.checkValidity())) {
+                input.value = getOptions()[setting];
+                toastr.error('Enter a whole number between 0 and 100000.');
+                return;
+            }
+            const value = input.type === 'checkbox' ? input.checked : input.value;
+            change({ [setting]: input.type === 'checkbox' || setting === 'mode' ? value : Number(value) });
+        });
     }
+    root.querySelector('#wbu-batch').addEventListener('change', tracker.refresh);
+    root.querySelector('[data-action="stop-batch"]').addEventListener('click', tracker.stopCatchUp);
+    root.querySelector('[data-action="catch-up"]').addEventListener('click', () => {
+        const count = batchSize();
+        if (count && confirm('Process ' + count + ' earlier ' + (count === 1 ? 'reply' : 'replies') + ' using up to ' + count
+            + (count === 1 ? ' AI request?' : ' AI requests?') + ' Your provider may charge for each request.')) tracker.catchUp(count);
+    });
     root.querySelector('[data-action="open"]').addEventListener('click', open);
     root.querySelector('[data-action="update"]').addEventListener('click', () => tracker.update());
     root.querySelector('[data-action="hud-setup"]').addEventListener('click', hud.setup);

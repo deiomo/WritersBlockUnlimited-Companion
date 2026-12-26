@@ -1,16 +1,45 @@
 # Writer's Block Unlimited Companion
 
-A SillyTavern extension for the Writer's Block Unlimited V5 preset. It keeps a searchable character and location codex in each chat. A separate model call reads recent prose, so the story model can keep writing in your selected WBU mode.
+A SillyTavern extension for keeping characters, places and trackers consistent across replies. Each chat has a searchable codex and an optional floating HUD. Built for Writer's Block Unlimited V5, it can also read ordinary story replies from other presets. Custom output formats can affect extraction.
 
 ## Install
 
-1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 24 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
+1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 26 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
 3. Check **Keep codex on across chats** to enable it everywhere, or **Enable the codex for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.7.0 converts older HUD layouts into individual selections. Your existing tools are preserved and can now be unchecked separately.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.8.0 keeps existing chats in Director mode with no additional token limit. Previous field edits appear as locks. Older HUD layouts still convert to individual selections. Catch-up runs only when you start it.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
+
+## Choose how you play
+
+In **Extensions → Writer’s Block Unlimited Companion → How do you play?**, choose a mode for this chat.
+
+- **Director** treats your messages as instructions. “Have Ana consider leaving” gives context. The tracker waits for story evidence before recording a departure.
+- **Roleplay** treats your messages as the player character’s speech and actions. The tracker uses the player’s name when available and follows their point of view for personal HUD fields. Trying to open a door leaves the outcome unresolved until the story establishes it. Start an aside with `OOC:` to exclude the exchange.
+
+Mode changes affect new requests. Existing records stay in place. Select **Update now** to reread the latest reply.
+
+## Catch up on an existing chat
+
+1. Choose **Chat history & lorebooks** and **AI connections** first. Catch-up uses the same permissions and connection as ordinary updates.
+2. Open **Catch up on earlier replies** and choose 1, 5, 10, 25 or all remaining replies. Check the request count before starting. **Each missing reply uses one AI request and may cost money.**
+3. The companion processes the active timeline from oldest to newest, saving each result on its own message and swipe. It skips the initial greeting, system messages, OOC exchanges, user directions and replies with a valid saved update. Gaps from a less frequent schedule are eligible too.
+4. **Stop after this reply** finishes the current request. Start again to process the remaining gaps. Changing chats, editing messages or changing swipes can interrupt a batch. Failed requests leave completed replies intact. A truncated AI response stops the batch before saving that reply.
+
+## Review and correct the codex
+
+- **Codex → Characters or Locations → Edit** has a **Lock** checkbox beside each editable field. Lock an existing field without retyping it, or edit a value to lock it automatically. Uncheck Lock and save to let later observations change the value. A locked blank stays blank.
+- **Merge duplicate** starts from the profile you want to keep. Select a duplicate, review the combined details and choose between any conflicting values. The other name becomes an alias or location trigger. A future update under that name goes to the kept profile. The kept profile’s pin takes priority if both are pinned.
+- **Codex → History** shows before and after values for AI updates on the selected timeline, including active HUD and simulation fields. Select a message and choose **Revert** on a field. This writes a one-time correction at the current message, so later updates can change it again. Unlock protected fields first. A new profile can also be removed as a whole. Rewinding past a correction or merge restores the earlier state.
+- Each reply and swipe has one AI record. Repeating an update replaces that record. History compares the saved update with earlier records using the currently enabled tools. It excludes manual changes on the same message.
+
+## Limit story context
+
+Under **Use saved details in story replies**, set **Story context budget** to a token limit. Zero keeps the existing per-profile and relevance limits without adding an overall cap. Open **Codex → Story context** to see the actual notes, count and any trimming. The companion measures the wrapped text using SillyTavern’s tokenizer when available. If counting fails, it uses a conservative UTF-8 byte estimate and labels it in the preview.
+
+The companion keeps whole blocks in priority order, starting with scene details and trackers. A very low limit can leave the prompt empty. The limit applies only to the companion’s contribution to the story prompt. It leaves full saved profiles, draft requests, background updates and other parts of your preset unchanged.
 
 ## Rewinding a story
 
@@ -117,16 +146,16 @@ The companion uses the [Writer’s Workbench](https://github.com/deiomo/Writers-
 
 - **Characters** have identity, current status, look, body language, story function, cast connections, personality tags, behavior triggers, knowledge, mistaken beliefs, wants, quirks, voice, example dialogue and notes. Aliases and full names help retrieve the right profile.
 - **Locations** have type, scale, parent and contained places, trigger words, senses, access, traffic, actions, objects, people, rules and dangers, layout, changes over time and notes. Enter a layout as prose and location links as names. Custom trigger words replace name matching for mentions. The current location still loads by name.
-- **Edit** uses one line per list item, up to eight entries. Separate aliases and trigger words with commas. Empty sections are hidden in the reading view.
+- **Edit** uses one line per list item. Automatic updates accept up to eight items per list. Manual and merged lists can hold up to 64. Separate aliases and trigger words with commas. Empty sections are hidden in the reading view.
 - **Copy profile** copies the full tagged text for pasting into a lorebook or prompt. Workbench trigger words are matching metadata and stay outside the text. The story model gets shorter profiles with a size limit per character or location.
 - **Upgrading from 0.1** works by replacing the old extension files and reloading. Older chat entries and director edits are translated as they are read. Details without a direct equivalent, such as backstory, appear under Notes.
 
 ## Direct a scene
 
 - **Update** reads the latest story reply and recent context. After the first eligible reply, choose every reply, every two or three replies, or manual updates. New chats start with the codex off unless **Keep codex on across chats** is enabled.
-- **Codex** above the chat box opens Characters and Locations. Search by name or detail. The tracker records established details such as voice, relationships, appearance, personality, layout, atmosphere and landmarks. It includes the protagonist and treats the director's input as directions.
+- **Codex** above the chat box opens Characters and Locations. Search by name or detail. The tracker records established details such as voice, relationships, appearance, personality, layout, atmosphere and landmarks. It includes the protagonist and interprets user messages according to the selected mode.
 - **+ New** lets you write an entry yourself or give the model a brief. Try “A ferry operator who remembers everyone by their shoes.” Choose **Draft from brief**, review the fields and **Save entry**. Drafts may invent details and stay out of the story until saved.
-- **Edit** gives your changed fields priority from the current message and swipe forward. Clear an edited field to return it to the tracker. **Undo edits** removes your saved version, including a manually created entry if it has no automatic record.
+- **Edit** lets you lock individual values. **Undo edits** releases saved overrides, including a manually created entry if it has no other record. Earlier one-time corrections and merges remain on their own messages.
 - **Pin major** gives a character more space when present or mentioned. **Pin minor** keeps notes brief. **Unpin** restores automatic ranking based on recurrence, model labels and any enabled A-Life threads.
 - **Story context** shows the current continuity notes for the next normal reply. Characters and locations present or mentioned recently receive details. Other entries may appear by name. Disable **Use saved details in story replies** to keep the codex for your own reference.
 

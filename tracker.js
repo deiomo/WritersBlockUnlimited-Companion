@@ -1,9 +1,11 @@
+import { differences } from './continuity.js';
 import { hudKeys, hudPreferences } from './hudData.js';
 import { historyFor, loreFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
 import { activeRecord, applyDirector, makeStored, readTrackerReply, recentText, replayWorld, storedUpdate, trackerText } from './core.js';
-import { buildDraftRequest, buildTrackerRequest, buildWorldPrompt } from './prompt.js';
+import { buildDraftRequest, buildTrackerRequest, buildWorldPrompt, budgetedPrompt } from './prompt.js';
 
 export const DEFAULTS = {
+    mode: 'director', tokenBudget: 0,
     hud: false, hudTheme: 'midnight', hudTools: [],
     enabled: false, paused: false, frequency: 1, inject: true, alife: false, nemesis: false, news: false,
 };
@@ -12,6 +14,8 @@ export function chatSettings(context, keepEnabled = false) {
     const saved = context.chatMetadata?.wbu_codex ?? {};
     const options = { ...DEFAULTS, ...saved, ...hudPreferences(saved) };
     delete options.hudSetup;
+    if (options.mode !== 'roleplay') options.mode = 'director';
+    options.tokenBudget = Math.min(100000, Math.max(0, Math.floor(Number(options.tokenBudget) || 0)));
     // Resolve the global preference without changing the chat's own switch.
     if (keepEnabled) options.enabled = !options.paused;
     if (!context.getCurrentChatId()) options.enabled = false;
@@ -77,6 +81,10 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
     let pending = null;
     let status = '';
     let timer;
+    let batch;
+    let revision = 0;
+    let budgetCache;
+    let preview = { text: '' };
 
     function compute(end, skipStoredAt = -1) {
         const ctx = getContext();
@@ -92,12 +100,13 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         const position = !message ? 'Before the first message'
             : 'Message ' + ctx.chat.length + (message.swipes?.length > 1 ? ' · Swipe ' + ((swipe ?? 0) + 1) : '');
         const anchor = { chat: sourceKey(ctx), message, swipe, text: message?.mes };
-        return { ...getOptions(ctx), pins, edits, position, anchor };
+        return { ...getOptions(ctx), pins, edits, position, anchor, busy: Boolean(pending) };
     }
 
     // Save only the affected entries. An undo is a new change on this
     // message, so deleting the undo restores the preceding version.
     async function saveDirector(patch, anchor) {
+        if (batch) throw new Error('Stop catch-up before editing.');
         const ctx = getContext();
         if (!getOptions(ctx).enabled) throw new Error('Open an enabled chat before saving.');
         const message = ctx.chat.at(-1);
@@ -110,6 +119,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
             const before = ctx.chatMetadata.wbu_codex;
             const next = { ...before, edits: structuredClone(before?.edits ?? {}), pins: { ...before?.pins } };
             applyDirector(next, patch);
+            if (patch.changes?.length) next.changes = [...(before?.changes ?? []), ...patch.changes];
             ctx.chatMetadata.wbu_codex = next;
             try {
                 await (ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat());
@@ -123,6 +133,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         }
         const previous = activeRecord(message, 'wbu_director');
         const record = { ...previous, swipe: message.swipe_id };
+        if (patch.changes?.length) record.changes = [...(previous?.changes ?? []), ...patch.changes];
         if (patch.pins) record.pins = { ...previous?.pins, ...patch.pins };
         if (patch.edits) {
             record.edits = { ...previous?.edits };
@@ -137,24 +148,49 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         }
     }
 
-    function prompt(end = getContext().chat.length - 1) {
+    // Do not inject a stale or unlimited prompt while an asynchronous
+    // tokenizer is running. Generation waits for the matching calculation.
+    function publish(end = getContext().chat.length - 1, measureAgain = false) {
+        const id = ++revision;
         const ctx = getContext();
         const options = getOptions(ctx);
-        if (!options.enabled || !options.inject) return '';
-        const mentions = recentText(ctx.chat, end, 2).map(m => m.text).join('\n');
+        const send = data => {
+            if (id !== revision) return;
+            preview = data;
+            setPrompt(data.text);
+        };
+        if (!options.enabled || !options.inject) return send({ text: '' });
+        const mentions = recentText(ctx.chat, end, 2, options.mode).map(m => m.text).join('\n');
         const { world } = compute(end);
-        return buildWorldPrompt(world, mentions, options);
+        const full = buildWorldPrompt(world, mentions, options);
+        if (!options.tokenBudget || !full) return send({ text: full });
+        if (!measureAgain && budgetCache?.full === full && budgetCache.limit === options.tokenBudget) {
+            return send(budgetCache.result);
+        }
+        send({ text: '', counting: true });
+        const counter = ctx.getTokenCountAsync ?? ctx.getTokenCount;
+        return budgetedPrompt(world, mentions, options, counter?.bind(ctx)).then(result => {
+            if (id !== revision) return;
+            budgetCache = { full, limit: options.tokenBudget, result };
+            send(result);
+            renderState();
+        });
     }
 
     function refresh() {
+        publish();
+        renderState();
+    }
+
+    function renderState() {
         const options = getOptions(getContext());
-        setPrompt(prompt());
         const latest = options.enabled ? compute() : null;
-        render(options, latest?.world ?? null, status, Boolean(pending), latest?.lastTracked ?? -1);
+        render(options, latest?.world ?? null, status, Boolean(pending), latest?.lastTracked ?? -1, batch);
     }
 
     function reset() {
         epoch++;
+        batch = budgetCache = null;
         clearTimeout(timer);
         pending = null;
         status = '';
@@ -174,6 +210,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
                 if (epoch === token) status = 'Codex error · ' + error.message;
             } finally {
                 if (epoch === token) {
+                    batch = null;
                     pending = null;
                     refresh();
                 }
@@ -193,36 +230,103 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
             index = chat.length - 1;
             while (index >= 0 && (chat[index].is_user || !trackerText(chat, index))) index--;
         }
+        return run(current => track(index, current));
+    }
+
+    async function track(index, current, catchingUp = false) {
+        const ctx = getContext();
+        const chat = ctx.chat;
+        const options = getOptions(ctx);
         const message = chat[index];
         if (!message || message.is_user || !trackerText(chat, index)) {
-            status = 'No story reply to read yet.';
-            refresh();
-            return;
+            return 'No story reply to read yet.';
         }
         const chatId = sourceKey(ctx);
         const text = message.mes;
         const swipeId = message.swipe_id;
         const sources = getSources();
-        const recent = historyFor(chat, index, sources.updateHistory);
+        const recent = historyFor(chat, index, sources.updateHistory, false, options.mode);
         function unchanged() {
             const now = getContext();
             return sourceKey(now) === chatId && now.chat[index] === message
                 && message.mes === text && message.swipe_id === swipeId
-                && JSON.stringify(historyFor(now.chat, index, sources.updateHistory)) === JSON.stringify(recent);
+                && JSON.stringify(historyFor(now.chat, index, sources.updateHistory, false, options.mode)) === JSON.stringify(recent);
+        }
+        const profile = getProfile('update');
+        const lore = sources.updateLore === 'off' ? undefined
+            : await loreFor(sources.updateLore, sources.books, recent, '', loadBook);
+        if (!current() || !unchanged()) return;
+        const messages = buildTrackerRequest(compute(index, index).world, recent, options, lore);
+        const { update, truncated } = await request(ctx, messages, options, profile);
+        if (!current() || !unchanged()) return;
+        if (catchingUp && truncated) return 'Incomplete reply. Resume to retry this message.';
+        await saveRecord(getContext(), message, 'wbu_codex', makeStored(message, update));
+        if (truncated) return 'Partial reply saved. Retry for a full update.';
+        if (hudKeys(options).length && !update.hud) return 'Codex updated. The model omitted the HUD. Retry Update.';
+        return 'Updated';
+    }
+
+    function timeline() {
+        const { chat } = getContext();
+        const history = [], missing = [];
+        for (let i = 0; i < chat.length; i++) {
+            const message = chat[i];
+            if (!message || message.is_user || !trackerText(chat, i)) continue;
+            if (storedUpdate(message)) history.push({ index: i, swipe: message.swipes?.length > 1 ? (message.swipe_id ?? 0) + 1 : 0 });
+            // SillyTavern's first assistant message is the greeting.
+            else if (i > 0) missing.push(i);
+        }
+        return { history: history.reverse(), missing };
+    }
+
+    function historyAt(index) {
+        const ctx = getContext();
+        const options = getOptions(ctx);
+        if (!storedUpdate(ctx.chat[index])) return [];
+        const before = replayWorld(ctx.chat, { end: index - 1, options, pins: options.pins, edits: options.edits });
+        const after = replayWorld(ctx.chat, { end: index, options, pins: options.pins, edits: options.edits, skipDirectorAt: index });
+        return differences(before.world, after.world, options);
+    }
+
+    // One observation per missing reply preserves exact rewind points. Only
+    // the selected batch is authorised, never newly arriving messages.
+    function catchUp(limit) {
+        const ctx = getContext();
+        if (pending || !getOptions(ctx).enabled || !Number.isInteger(limit) || limit < 1) return;
+        const queue = timeline().missing.slice(0, limit);
+        if (!queue.length) return;
+        const id = sourceKey(ctx);
+        const snapshot = ctx.chat.map(m => [m, m?.mes, m?.swipe_id]);
+        batch = { done: 0, total: queue.length, stop: false };
+        const job = batch;
+        function valid() {
+            const now = getContext();
+            return sourceKey(now) === id && getOptions(now).enabled && now.chat.length === snapshot.length
+                && snapshot.every(([m, text, swipe], i) => now.chat[i] === m && m?.mes === text && m?.swipe_id === swipe);
         }
         return run(async current => {
-            const profile = getProfile('update');
-            const lore = sources.updateLore === 'off' ? undefined
-                : await loreFor(sources.updateLore, sources.books, recent, '', loadBook);
-            if (!current() || !unchanged()) return;
-            const messages = buildTrackerRequest(compute(index, index).world, recent, options, lore);
-            const { update, truncated } = await request(ctx, messages, options, profile);
-            if (!current() || !unchanged()) return;
-            await saveRecord(getContext(), message, 'wbu_codex', makeStored(message, update));
-            if (truncated) return 'Partial reply saved. Retry for a full update.';
-            if (hudKeys(options).length && !update.hud) return 'Codex updated. The model omitted the HUD. Retry Update.';
-            return 'Updated';
+            for (const index of queue) {
+                if (job.stop) break;
+                if (!current() || !valid()) return 'Chat changed. Catch-up stopped.';
+                if (storedUpdate(ctx.chat[index])) continue;
+                status = 'Catch-up · ' + (job.done + 1) + '/' + job.total + ' · Message ' + (index + 1);
+                renderState();
+                const result = await track(index, () => current() && valid(), true);
+                if (!result) return 'Chat changed. Catch-up stopped.';
+                if (result !== 'Updated') return result;
+                job.done++;
+                if (!current() || !valid()) return 'Chat changed. Catch-up stopped.';
+                refresh();
+            }
+            return (job.stop ? 'Stopped · ' : 'Caught up · ') + job.done + ' of ' + job.total + ' replies saved.';
         });
+    }
+
+    function stopCatchUp() {
+        if (!batch) return;
+        batch.stop = true;
+        status = 'Stopping after this request…';
+        renderState();
     }
 
     function received(id, type) {
@@ -249,7 +353,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         const ctx = getContext();
         const token = epoch;
         const options = getOptions(ctx);
-        if (!options.enabled || !options.inject) return setPrompt('');
+        if (!options.enabled || !options.inject) return publish();
         const redo = ['swipe', 'regenerate'].includes(type) && !ctx.chat.at(-1)?.is_user;
         if (pending && !redo && type !== 'quiet') {
             let timeout;
@@ -259,7 +363,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
                 clearTimeout(timeout);
             }
         }
-        if (token === epoch) setPrompt(prompt(ctx.chat.length - (redo ? 2 : 1)));
+        if (token === epoch) await publish(ctx.chat.length - (redo ? 2 : 1), true);
     }
 
     async function draft(kind, brief) {
@@ -271,7 +375,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         if (!options.enabled) throw new Error('Enable the codex for this chat first.');
         const profile = getProfile(kind);
         const sources = getSources();
-        const history = chat => historyFor(chat, chat.length - 1, sources.draftHistory, true);
+        const history = chat => historyFor(chat, chat.length - 1, sources.draftHistory, true, options.mode);
         const excerpts = history(ctx.chat);
         const checkCurrent = () => {
             const now = getContext();
@@ -289,5 +393,6 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         return entry;
     }
 
-    return { refresh, reset, update, received, intercept, compute, prompt, draft, directorOptions, saveDirector };
+    return { refresh, reset, update, received, intercept, compute, prompt: () => preview.text,
+        preview: () => preview, timeline, historyAt, catchUp, stopCatchUp, draft, directorOptions, saveDirector };
 }

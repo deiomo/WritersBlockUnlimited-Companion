@@ -119,7 +119,7 @@
     display: grid;
     gap: 0.6em;
 }
-#wbu-codex .wbu-editor .wbu-actions {
+#wbu-codex .wbu-editor .wbu-actions, #wbu-codex .wbu-merge-actions {
     position: sticky;
     bottom: 0;
     background: var(--SmartThemeBlurTintColor, #242328);
@@ -1050,4 +1050,61 @@
         gap: 5px;
         font-size: 12px;
     }
+}
+
+/* Profile editing and message history */
+#wbu-settings #wbu-progress {
+    width: 100%;
+    accent-color: #62c8ac;
+}
+#wbu-codex .wbu-property {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.6em;
+    margin-top: 0.5em;
+}
+#wbu-codex .wbu-group :is(.wbu-lock, .wbu-choice) {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.5em 0;
+    cursor: pointer;
+}
+#wbu-codex .wbu-lock {
+    align-self: center;
+    font-size: 0.84em;
+    opacity: 0.76;
+}
+#wbu-codex :is(.wbu-lock, .wbu-choice) input {
+    margin: 0;
+    flex: none;
+    accent-color: #52c9b1;
+}
+#wbu-codex :is(.wbu-lock, .wbu-choice):has(:checked) {
+    opacity: 1;
+    color: color-mix(in srgb, currentColor 42%, #52c9b1);
+}
+#wbu-codex .wbu-diff {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.45em 1em;
+    margin: 0.75em 0;
+    line-height: 1.4;
+    white-space: pre-wrap;
+}
+#wbu-codex .wbu-diff small {
+    opacity: 0.7;
+}
+#wbu-codex .wbu-diff div:last-child {
+    color: color-mix(in srgb, currentColor 52%, #52c9b1);
+}
+#wbu-codex .wbu-budget-note {
+    padding: 0.65em;
+    background: var(--wbu-tint);
+    border-radius: 6px;
+    font-size: 0.9em;
+}
+#wbu-codex .wbu-pane > select {
+    margin-top: 0.7em;
+    width: 100%;
 }

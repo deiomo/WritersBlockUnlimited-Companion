@@ -27,13 +27,13 @@ function cleanText(value, max = FIELD_LENGTH) {
 
 const EMPTY = /^(none|n\/a|na|nothing|-|—|null|unknown|blank|empty)$/i;
 
-function cleanList(value, commas = false) {
+function cleanList(value, commas = false, limit = LIST_LENGTH) {
     const items = Array.isArray(value) ? value
         : value && typeof value === 'object' ? [value]
             : String(value ?? '').split(commas ? /\r?\n|[;,]\s*/ : /\r?\n|;\s*/);
     return items.map((item) => cleanText(cleanText(item, 200).replace(/^\s*[-*•]\s*/, ''), 200))
         .filter((item) => item && !EMPTY.test(item))
-        .slice(0, LIST_LENGTH);
+        .slice(0, limit);
 }
 
 /** Field names as AIs write them, e.g. "A-Life", "color", "NPCs present". */
@@ -68,11 +68,20 @@ const legacyFields = {
 const fieldNames = new Map([...NPC_FIELDS, ...LOCATION_FIELDS, ...NEWS_FIELDS].map(key => [norm(key), key]));
 const oldNotes = new Set(['psychology', 'irrationality', 'strengths', 'weaknesses', 'backstory']);
 
-export function normalizeProfile(kind, raw) {
-    return cleanEntity(raw, kind === 'npcs' ? NPC_FIELDS : LOCATION_FIELDS);
+// Explicitly combined profiles can hold multiple lists. Keep the smaller
+// per-update limit for model output, and retain the union across later edits.
+export const MANUAL_LIST_LIMIT = 64;
+export const MANUAL_NOTES_LIMIT = 32000;
+export function normalizeProfile(kind, raw, options) {
+    const item = cleanEntity(raw, kind === 'npcs' ? NPC_FIELDS : LOCATION_FIELDS, false, true);
+    if (item && options) {
+        for (const field of SIMULATION) if (!options[field]) delete item[field];
+    }
+    return item;
 }
 
-function cleanEntity(raw, fields, replay = false) {
+function cleanEntity(raw, fields, replay = false, manual = false) {
+    const limit = manual ? MANUAL_LIST_LIMIT : LIST_LENGTH;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const entity = {};
     const notes = [];
@@ -94,10 +103,10 @@ function cleanEntity(raw, fields, replay = false) {
         if (LISTS.has(key)) {
             const list = Array.isArray(value) ? value : String(value ?? '').split(/\r?\n/);
             const items = list.map(item => cleanText(item).replace(/^[-*•]\s+/, ''))
-                .filter(item => item && !EMPTY.test(item)).slice(0, LIST_LENGTH);
+                .filter(item => item && !EMPTY.test(item)).slice(0, limit);
             if (items.length) entity[key] = items;
         } else if (key === 'aliases' || key === 'keys') {
-            const words = cleanList(value, true);
+            const words = cleanList(value, true, limit);
             if (words.length) entity[key] = words.join(', ');
         } else if (SIMULATION.includes(key) && value === null) {
             entity[key] = null; // Explicitly resolved, unlike an omitted field.
@@ -105,7 +114,7 @@ function cleanEntity(raw, fields, replay = false) {
             const scale = cleanText(value).toLowerCase();
             if (SCALES.includes(scale)) entity.scale = scale;
         } else {
-            const text = cleanText(value, key === 'name' ? 60 : key === 'notes' ? 4000 : FIELD_LENGTH);
+            const text = cleanText(value, key === 'name' ? 60 : key === 'notes' ? (manual ? MANUAL_NOTES_LIMIT : 4000) : FIELD_LENGTH);
             if (text && !EMPTY.test(text)) entity[key] = text;
         }
     }
@@ -253,7 +262,7 @@ function mergeEntities(list, entries, max, at, { shortNames = false, protect = n
             // A reply using only an alias must not replace the canonical name.
             const name = entityKeys(found).other.includes(norm(entry.name)) ? found.name : entry.name;
             Object.assign(found, entry, { name, updatedAt: at });
-            if (aliases.length) found.aliases = [...new Set(aliases)].slice(0, LIST_LENGTH).join(', ');
+            if (aliases.length) found.aliases = [...new Set(aliases)].slice(0, MANUAL_LIST_LIMIT).join(', ');
             continue;
         }
         const alias = shortNames ? findByShortName(list, entry) : null;
@@ -550,37 +559,137 @@ export function applyDirector(state, changes) {
     }
 }
 
-export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, pins = {}, edits = {}, skipStoredAt = -1 } = {}) {
+// Replay one-time corrections *after* the AI observation on this message.
+// Persistent field locks are applied separately in finish(), so they always win.
+function applyChanges(state, changes, options, index) {
+    if (!Array.isArray(changes)) return;
+    const { world } = state;
+    for (const change of changes) {
+        if (!change) continue;
+        const { kind, name, field, value, from, combined } = change;
+        const section = { scene: SCENE_FIELDS, alife: ALIFE_FIELDS, hud: null };
+        if (Object.hasOwn(section, kind)) {
+            if (kind !== 'hud' && !section[kind].includes(field)) continue;
+            const data = { ...world[kind], [field]: value };
+            if (value == null) delete data[field];
+            const clean = normalizeUpdate({ [kind]: data }, options)?.[kind];
+            if (clean) world[kind] = clean;
+            else if (kind === 'hud') delete world.hud;
+            else world[kind] = null;
+            continue;
+        }
+        if (!['npcs', 'locations', 'news'].includes(kind) || !norm(name)) continue;
+        if (kind === 'news' && !options.news) continue;
+        const list = world[kind];
+        let entry = findEntity(list, { name });
+        if (from && combined && kind !== 'news') {
+            const fields = normalizeProfile(kind, combined, options);
+            if (!fields) continue;
+            const source = list.find(item => norm(item.name) === norm(from));
+            if (source) list.splice(list.indexOf(source), 1);
+            if (!entry || entry === source) list.push(entry = {});
+            const seen = [...new Set([...(entry.seen ?? []), ...(source?.seen ?? [])])];
+            if (seen.length) entry.seen = seen.slice(0, MAJOR_SCENES);
+            if (source?.aiMajor) entry.aiMajor = true;
+            if (source?.goals) entry.goals = true;
+            // A system may have been hidden when this merge was confirmed.
+            for (const key of SIMULATION) {
+                if (options[key] && !entry[key] && source?.[key]) entry[key] = source[key];
+            }
+            Object.assign(entry, fields, { updatedAt: index });
+            const aliases = kind === 'npcs' ? 'aliases' : 'keys';
+            const redirects = state.redirects[kind];
+            for (const [key, target] of redirects) if (norm(target) === norm(from)) redirects.set(key, fields.name);
+            for (const key of [from, ...(fields[aliases] ?? '').split(', ')]) {
+                if (norm(key) && !list.some(item => norm(item.name) === norm(key))) redirects.set(norm(key), fields.name);
+            }
+            canonicalScene(world.scene, state.redirects);
+            continue;
+        }
+        if (field === '$entry') {
+            if (value == null) {
+                if (entry) list.splice(list.indexOf(entry), 1);
+            } else {
+                const item = kind === 'news' ? cleanEntity(value, NEWS_FIELDS) : normalizeProfile(kind, value, options);
+                if (item && !entry) list.push({ ...item, updatedAt: index });
+            }
+            continue;
+        }
+        if (kind === 'npcs' && field === 'tier' && entry) {
+            const tier = cleanTier(value);
+            if (tier) entry.tier = tier;
+            else delete entry.tier;
+            entry.aiMajor = tier === 'major';
+            continue;
+        }
+        const allowed = kind === 'npcs' ? NPC_FIELDS : kind === 'locations' ? LOCATION_FIELDS : NEWS_FIELDS;
+        if (!allowed.includes(field) || (SIMULATION.includes(field) && !options[field])) continue;
+        if (value == null) {
+            if (entry && field !== 'name') delete entry[field];
+        } else {
+            const data = { name, [field]: value };
+            const item = kind === 'news' ? cleanEntity(data, NEWS_FIELDS) : normalizeProfile(kind, data, options);
+            if (!item?.[field]) continue;
+            if (!entry) list.push(entry = { name: item.name, updatedAt: index });
+            entry[field] = item[field];
+        }
+    }
+}
+
+function canonicalScene(scene, redirects) {
+    if (scene?.npcs) scene.npcs = [...new Set(scene.npcs.map(name => redirects.npcs.get(norm(name)) ?? name))];
+    if (scene?.location) scene.location = redirects.locations.get(norm(scene.location)) ?? scene.location;
+}
+
+function redirect(update, redirects) {
+    if (!update) return;
+    canonicalScene(update.scene, redirects);
+    for (const kind of ['npcs', 'locations']) {
+        for (const item of update[kind]) item.name = redirects[kind].get(norm(item.name)) ?? item.name;
+    }
+}
+
+export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, pins = {}, edits = {}, skipStoredAt = -1, skipDirectorAt = -1 } = {}) {
     return replayMessages(chat, Math.min(end, chat.length - 1), {
         cache,
         settings: { options, pins, edits },
         metadata: (message, index) => JSON.stringify([
             index === skipStoredAt ? null : activeRecord(message, 'wbu_codex'),
-            activeRecord(message, 'wbu_director'),
+            index === skipDirectorAt ? null : activeRecord(message, 'wbu_director'),
         ]),
-        create: () => ({
-            world: createWorld(), repliesSince: 0, lastTracked: -1,
-            pins: { ...pins }, edits: structuredClone(edits),
-        }),
+        create() {
+            const state = {
+                world: createWorld(), repliesSince: 0, lastTracked: -1,
+                pins: { ...pins }, edits: structuredClone(edits),
+                redirects: { npcs: new Map(), locations: new Map() },
+            };
+            applyChanges(state, options.changes, options, -1);
+            return state;
+        },
         apply(result, message, index) {
             if (!message) return;
             // A manual change can be saved on a direction, greeting or an
             // untracked turn. It must never count as an automatic update.
-            applyDirector(result, activeRecord(message, 'wbu_director'));
-            if (message.is_user || isSystemMessage(message) || isAside(chat, index)) return;
-            const update = index === skipStoredAt ? null : storedUpdate(message);
+            const manual = index === skipDirectorAt ? null : activeRecord(message, 'wbu_director');
+            applyDirector(result, manual);
+            const eligible = !message.is_user && !isSystemMessage(message) && !isAside(chat, index);
+            const update = !eligible || index === skipStoredAt ? null : storedUpdate(message);
             if (update) {
                 delete result.world.hud;
-                applyUpdate(result.world, normalizeUpdate(update, options, true), index, { pins: result.pins });
+                const clean = normalizeUpdate(update, options, true);
+                redirect(clean, result.redirects);
+                applyUpdate(result.world, clean, index, { pins: result.pins });
                 result.lastTracked = index;
                 result.repliesSince = 0;
-            } else if (storyText(message.mes)) {
+            } else if (eligible && storyText(message.mes)) {
                 result.repliesSince++;
             }
+            applyChanges(result, manual?.changes, options, index);
         },
         finish(result) {
             const { world, edits, pins } = result;
             delete world.pending;
+            delete result.redirects;
             for (const kind of ['npcs', 'locations']) {
                 for (const item of world[kind]) {
                     const notes = [];
@@ -593,7 +702,7 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
                 }
                 const overrides = Object.values(edits[kind] ?? {});
                 for (const edit of overrides) {
-                    const entry = normalizeUpdate({ [kind]: [edit] }, options)?.[kind][0];
+                    const entry = normalizeProfile(kind, edit, options);
                     if (!entry) continue;
                     const found = findEntity(world[kind], entry);
                     if (found) {
@@ -601,6 +710,10 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
                         Object.assign(found, entry);
                     } else {
                         world[kind].push(entry);
+                    }
+                    const allowed = kind === 'npcs' ? NPC_FIELDS : LOCATION_FIELDS;
+                    for (const field of allowed) {
+                        if (field !== 'name' && edit[field] === null) delete (found ?? entry)[field];
                     }
                 }
             }
@@ -643,11 +756,14 @@ export function trackerText(chat, i) {
     return storyText(message.mes, message.is_user).slice(-5000);
 }
 
-export function recentText(chat, end, count) {
+export function recentText(chat, end, count, mode = 'director') {
     const recent = [];
     for (let i = end; i >= 0 && recent.length < count; i--) {
         const text = trackerText(chat, i);
-        if (text) recent.unshift({ source: chat[i].is_user ? 'direction' : 'story', text });
+        if (!text) continue;
+        if (chat[i].is_user && mode === 'roleplay') {
+            recent.unshift({ source: 'player', name: cleanText(chat[i].name, 80) || undefined, text });
+        } else recent.unshift({ source: chat[i].is_user ? 'direction' : 'story', text });
     }
     return recent;
 }

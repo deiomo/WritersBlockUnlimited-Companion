@@ -1,7 +1,9 @@
 import { fieldsFor, relatedNotes } from './prompt.js';
 import { nameKey } from './text.js';
 import { PROFILES, LABELS, LISTS, SCALES, SIMULATION, formText, profileNames, profileText } from './profiles.js';
-import { normalizeUpdate, normalizeProfile, overrideKey } from './core.js';
+import { editProfile, locksFor, mergePlan } from './continuity.js';
+import { LABELS as HUD_LABELS } from './hudData.js';
+import { normalizeProfile, overrideKey, MANUAL_LIST_LIMIT, MANUAL_NOTES_LIMIT } from './core.js';
 
 function el(tag, className = '', text = '') {
     const node = document.createElement(tag);
@@ -54,7 +56,9 @@ function groups(kind, options) {
 
 function editor(pane, { kind, entry, options, draft, save, cancel }) {
     const form = el('form', 'wbu-editor');
-    const hint = el('small', '', 'Changes take priority from this point forward. Clear a field to let the tracker write it again.');
+    const hint = el('small', '', 'Lock a field to keep its value during updates. Your edits lock automatically. Uncheck Lock to let the AI update it again.');
+    const existing = locksFor(kind, entry, options);
+    const locks = {};
     const fields = fieldsFor(kind, options);
     const inputs = {};
     const error = el('div', 'wbu-error');
@@ -76,7 +80,10 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
             error.textContent = '';
             try {
                 const result = await draft(kind, brief.value.trim());
-                for (const key of fields) inputs[key].value = formText(result[key]);
+                for (const key of fields) {
+                    inputs[key].value = formText(result[key]);
+                    if (locks[key]) locks[key].checked = Boolean(inputs[key].value);
+                }
             } catch (err) {
                 error.textContent = err.message;
             } finally {
@@ -100,8 +107,9 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
                 input.append(new Option('Unspecified', ''), ...SCALES.map(scale => new Option(scale, scale)));
             } else {
                 if (key === 'name') input.maxLength = 60;
-                else if (!LISTS.has(key) && key !== 'notes') input.maxLength = 600;
-                if (LISTS.has(key)) input.placeholder = 'One per line, up to eight lines';
+                else if (!LISTS.has(key) && !['notes', 'aliases', 'keys'].includes(key)) input.maxLength = 600;
+                if (key === 'notes') input.maxLength = MANUAL_NOTES_LIMIT;
+                if (LISTS.has(key)) input.placeholder = 'One per line';
                 if (key === 'aliases' || key === 'keys') input.placeholder = 'Separate with commas';
             }
             input.value = formText(entry?.[key]);
@@ -109,7 +117,24 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
             input.readOnly = key === 'name' && Boolean(entry);
             inputs[key] = input;
             row.append(input);
-            group.append(row);
+            const block = el('div', 'wbu-property');
+            block.append(row);
+            if (key !== 'name') {
+                const toggle = el('label', 'wbu-lock');
+                const lock = el('input');
+                lock.type = 'checkbox';
+                lock.checked = Object.hasOwn(existing, key);
+                lock.setAttribute('aria-label', 'Lock ' + label(key));
+                let explicit = false;
+                lock.addEventListener('change', () => { explicit = true; });
+                input.addEventListener('input', () => {
+                    if (!explicit) lock.checked = Boolean(input.value.trim());
+                });
+                toggle.append(lock, 'Lock');
+                block.append(toggle);
+                locks[key] = lock;
+            }
+            group.append(block);
         }
         form.append(group);
     }
@@ -117,14 +142,22 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
     form.addEventListener('submit', async event => {
         event.preventDefault();
         const raw = Object.fromEntries(fields.map(key => [key, inputs[key].value.trim()]));
-        const clean = normalizeUpdate({ [kind]: [raw] }, options)?.[kind][0];
+        const clean = normalizeProfile(kind, raw, options);
+        for (const key of fields) {
+            const items = LISTS.has(key) ? raw[key].split(/\n/) : ['keys', 'aliases'].includes(key) ? raw[key].split(/[,;\n]/) : [];
+            if (items.filter(item => item.trim()).length > MANUAL_LIST_LIMIT) {
+                error.textContent = label(key) + ' allows up to ' + MANUAL_LIST_LIMIT + ' items.';
+                return pane.scrollTo(0, 0);
+            }
+        }
         if (!clean) {
             error.textContent = 'Enter a valid name.';
             return pane.scrollTo(0, 0);
         }
         try {
             submit.disabled = true;
-            await save(clean, fields.filter(key => raw[key] !== formText(entry?.[key])));
+            const locked = new Set(Object.keys(locks).filter(key => locks[key].checked));
+            await save(clean, fields, locked);
         } catch (err) {
             submit.disabled = false;
             error.textContent = err.message;
@@ -135,7 +168,7 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
     pane.scrollTop = 0;
 }
 
-export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
+export function openCodex({ getWorld, getOptions, change, draft, getPreview, timeline, historyAt }) {
     const dialog = el('dialog');
     dialog.id = 'wbu-codex';
     const head = el('header', 'wbu-actions');
@@ -158,6 +191,7 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
     let kind = 'npcs';
     let selected = '';
     let editing = false;
+    let historyIndex;
 
     function reportError(error) {
         toastr.error('Could not save the codex change. ' + error.message);
@@ -168,25 +202,158 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
         editing = true;
         sidebar.hidden = tabs.hidden = true;
         editor(pane, { kind, entry, options, draft, cancel: draw,
-            async save(clean, changed) {
-                const key = (entry && overrideKey(entry, options.edits?.[kind])) || nameKey(clean.name);
+            async save(clean, fields, locked) {
+                const key = nameKey(clean.name);
                 if (!entry && getWorld()[kind].some(item => profileNames(item).some(n => nameKey(n) === key))) {
                     throw new Error('That name already exists. Edit the existing entry or choose another name.');
                 }
-                const previous = options.edits?.[kind]?.[key];
-                const patch = normalizeProfile(kind, previous) ?? { name: clean.name };
-                for (const field of changed) {
-                    if (clean[field]) patch[field] = clean[field];
-                    else delete patch[field];
-                }
-                if (entry && !changed.length) return draw();
-                const release = entry && Object.keys(patch).length === 1 && Object.keys(previous ?? {}).length > 1;
-                await change({ edits: { [kind]: { [key]: release ? null : patch } } }, options.anchor);
+                const patch = editProfile(kind, entry, clean, fields, locked, options);
+                await change(patch, options.anchor);
                 selected = nameKey(clean.name);
                 search.value = '';
                 draw();
             },
         });
+    }
+
+    function merge(target, world, options) {
+        editing = true;
+        sidebar.hidden = tabs.hidden = true;
+        const select = el('select', 'text_pole');
+        select.setAttribute('aria-label', 'Duplicate profile');
+        const sources = world[kind].filter(item => item !== target).sort((a, b) => a.name.localeCompare(b.name));
+        select.append(new Option('Choose a duplicate…', ''), ...sources.map((e, i) => new Option(e.name, String(i))));
+        const review = el('div');
+        const actions = el('div', 'wbu-actions wbu-merge-actions');
+        const take = new Set();
+        const plan = () => mergePlan(kind, target, sources[select.value], options, take);
+        const submit = button('Merge profiles', async () => {
+            submit.disabled = true;
+            try {
+                await change(plan().patch, options.anchor);
+                search.value = '';
+                selected = nameKey(target.name);
+                draw();
+            } catch (error) {
+                submit.disabled = false;
+                reportError(error);
+            }
+        }, 'wbu-primary');
+        submit.disabled = true;
+        actions.append(submit, button('Cancel', draw));
+        select.addEventListener('change', () => {
+            review.replaceChildren();
+            take.clear();
+            submit.disabled = !select.value;
+            if (submit.disabled) return;
+            const { combined, conflicts, overflow } = plan();
+            if (overflow) {
+                submit.disabled = true;
+                review.append(el('p', 'wbu-error', 'The combined profile exceeds the list or notes limit. Shorten the entries before merging.'));
+                return;
+            }
+            const source = sources[select.value];
+            review.append(el('p', 'wbu-budget-note', 'Keep ' + target.name + ' · Combine with ' + source.name));
+            if (conflicts.length) review.append(el('p', '', 'Choose which value to keep for each conflict. Locked fields stay locked.'));
+            for (const { field, a, b } of conflicts) {
+                const group = el('fieldset', 'wbu-group');
+                group.append(el('legend', '', label(field)));
+                for (const [entry, value] of [[target, a], [source, b]]) {
+                    const row = el('label', 'wbu-choice');
+                    const pick = el('input');
+                    pick.type = 'radio';
+                    pick.name = 'merge-' + field;
+                    pick.checked = entry === target;
+                    pick.addEventListener('change', () => entry === source ? take.add(field) : take.delete(field));
+                    row.append(pick, entry.name + ' · ' + (value || 'Empty'));
+                    group.append(row);
+                }
+                review.append(group);
+            }
+            const details = el('dl');
+            for (const [field, value] of Object.entries(combined)) {
+                if (field !== 'name' && !conflicts.some(c => c.field === field) && formText(value) !== formText(target[field])) {
+                    note(details, field, value);
+                }
+            }
+            if (details.children.length) review.append(el('h4', '', 'Combined details'), details);
+        });
+        pane.replaceChildren(el('h3', '', 'Merge into ' + target.name), el('p', '',
+            'The other name will point to this profile. This change follows the current message and swipe.'), select, review, actions);
+        pane.scrollTop = 0;
+    }
+
+    function showHistory(world, options) {
+        const { history } = timeline();
+        pane.append(el('h3', '', 'Update history'));
+        if (!history.length) {
+            pane.append(el('p', '', 'No AI updates on this timeline yet. Use Update or catch up on earlier replies in Extensions.'));
+            return;
+        }
+        historyIndex ??= history[0].index;
+        if (!history.some(item => item.index === historyIndex)) historyIndex = history[0].index;
+        const select = el('select', 'text_pole');
+        select.setAttribute('aria-label', 'Update to inspect');
+        for (const { index, swipe } of history) {
+            select.append(new Option('Message ' + (index + 1) + (swipe ? ' · Swipe ' + swipe : ''), index));
+        }
+        select.value = String(historyIndex);
+        select.addEventListener('change', () => {
+            historyIndex = Number(select.value);
+            draw();
+        });
+        pane.append(select, el('p', '', 'Changes from this AI update. Revert restores the earlier value on your current message. Later updates can change it again.'));
+        const changes = historyAt(historyIndex);
+        const display = value => {
+            if (value == null) return 'Empty';
+            if (Array.isArray(value)) return value.length ? value.map(display).join('\n') : 'Empty list';
+            if (typeof value === 'object') return Object.entries(value).filter(([, v]) => v != null)
+                .map(([key, v]) => (HUD_LABELS[key] ?? label(key)) + ' · ' + display(v)).join('\n');
+            return String(value);
+        };
+        if (!changes.length) pane.append(el('p', '', 'No changes to active fields.'));
+        for (const item of changes) {
+            const { kind: section, field, name, before, after } = item;
+            const group = el('section', 'wbu-group');
+            const title = name ? label(section) + ' · ' + name : ({ hud: 'HUD', scene: 'Scene', alife: 'A-Life' })[section];
+            const caption = field === '$entry' ? (before ? 'Removed profile' : 'New profile')
+                : section === 'scene' ? HUD_LABELS[field] ?? label(field)
+                    : section === 'hud' ? HUD_LABELS[field] : label(field);
+            group.append(el('h4', '', title + ' · ' + caption));
+            const previous = el('div', 'wbu-diff');
+            previous.append(el('small', '', 'Before'), el('div', '', display(before)),
+                el('small', '', 'After'), el('div', '', display(after)));
+            group.append(previous);
+            const current = name ? world[section].find(e => nameKey(e.name) === nameKey(name)) : world[section];
+            const locks = name && section !== 'news' ? locksFor(section, current, options) : {};
+            const whole = field === '$entry';
+            const locked = whole ? current && overrideKey(current, options.edits?.[section]) : Object.hasOwn(locks, field);
+            const renamed = name && !current && world[section].some(e => profileNames(e).some(n => nameKey(n) === nameKey(name)));
+            const restored = whole ? Boolean(current) === Boolean(before)
+                : JSON.stringify(current?.[field] ?? null) === JSON.stringify(before);
+            if (renamed) group.append(el('small', '', 'This name now belongs to a different profile.'));
+            else if (locked) group.append(el('small', '', 'Locked · Unlock in Edit first.'));
+            else if (restored) group.append(el('small', '', 'Already at earlier value'));
+            else if (name && !current && !whole) group.append(el('small', '', 'Profile no longer present'));
+            else {
+                const undo = button(whole && !before ? 'Remove profile' : 'Revert', async () => {
+                    if (!confirm('Restore the earlier value for ' + title + ' · ' + caption + ' on ' + options.position +
+                        '? This replaces its current value, including any later changes.')) return;
+                    undo.disabled = true;
+                    const scroll = pane.scrollTop;
+                    try {
+                        await change({ changes: [{ kind: section, name: current?.name ?? name, field, value: before }] }, options.anchor);
+                        pane.scrollTop = scroll;
+                    } catch (error) {
+                        undo.disabled = false;
+                        reportError(error);
+                    }
+                });
+                undo.disabled = options.busy;
+                group.append(undo);
+            }
+            pane.append(group);
+        }
     }
 
     function draw() {
@@ -213,13 +380,31 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
             draw();
         });
         context.setAttribute('aria-pressed', String(kind === 'context'));
-        tabs.append(context);
+        const history = button('History', () => {
+            kind = 'history';
+            historyIndex = undefined;
+            draw();
+        });
+        history.setAttribute('aria-pressed', String(kind === 'history'));
+        tabs.append(history, context);
         pane.replaceChildren();
         pane.scrollTop = 0;
-        sidebar.hidden = kind === 'alife' || kind === 'context';
+        sidebar.hidden = ['alife', 'context', 'history'].includes(kind);
+        if (kind === 'history') {
+            showHistory(world, options);
+            return;
+        }
         if (kind === 'context') {
-            const text = options.inject ? getPrompt() || 'No continuity notes yet.' : 'Sharing is off for this chat.';
-            pane.append(el('h3', '', 'Notes for the next reply'), el('p', 'wbu-context', text));
+            const info = getPreview();
+            pane.append(el('h3', '', 'Notes for the next reply'));
+            if (options.inject && options.tokenBudget && info.used != null) {
+                const count = info.estimated ? info.used + ' bytes (tokenizer unavailable)' : info.used + ' tokens';
+                pane.append(el('p', 'wbu-budget-note', count + ' · Limit ' + options.tokenBudget + ' tokens' +
+                    (info.trimmed ? ' · Some notes omitted' : '')));
+            }
+            const text = !options.inject ? 'Sharing is off for this chat.' : info.counting ? 'Counting tokens…'
+                : info.text || (info.trimmed ? 'Increase the budget to fit continuity notes.' : 'No continuity notes yet.');
+            pane.append(el('p', 'wbu-context', text));
             return;
         }
         const notes = el('dl');
@@ -275,6 +460,7 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
                 }
             });
             actions.append(button('Edit', () => edit(entry)), copy);
+            if (world[kind].length > 1) actions.append(button('Merge duplicate', () => merge(entry, world, options)));
             const edited = overrideKey(entry, options.edits?.[kind]);
             if (edited) {
                 actions.append(button('Undo edits', () => {
@@ -289,6 +475,8 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
             for (const key of fields) if (key !== 'name') note(notes, key, entry[key]);
             return;
         }
+        const locked = Object.keys(locksFor(kind, entry, options)).filter(key => fields.includes(key));
+        if (locked.length) pane.append(el('p', 'wbu-budget-note', 'Locked · ' + locked.map(label).join(', ')));
         const related = relatedNotes(entry, world, options);
         for (const [title, tag, keys] of groups(kind, options)) {
             const filled = keys.filter(key => key !== 'name' && entry[key]?.length);

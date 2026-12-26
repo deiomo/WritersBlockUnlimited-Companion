@@ -157,11 +157,14 @@ export function hudRequest(shape, rules, options) {
     const keys = hudKeys(options);
     if (!keys.length) return undefined;
     shape.hud = hudSchema(options);
-    rules.push('Return a fresh hud snapshot in the language of the story. Use only requested keys. Carry unchanged tracked facts forward, resolve changes from prose, and use empty lists or omit unknowns. The POV is the in-story protagonist, never the invisible director. Keep each line short.');
+    rules.push('Return a fresh hud snapshot in the language of the story. Use only requested keys. Carry unchanged tracked facts forward, resolve changes from prose, and use empty lists or omit unknowns. Keep each line short.');
+    rules.push(options.mode === 'roleplay'
+        ? 'Use the player character as the POV for personal trackers. Keep their equipment, health and knowledge separate from NPCs.'
+        : 'The POV is the in-story protagonist, never the invisible director.');
     if (keys.includes('hunger')) rules.push('Track hunger from food intake, exertion and elapsed time. Severe starvation can weaken the protagonist and become life-threatening. Do not invent outcomes.');
     if (keys.includes('thirst')) rules.push('Track thirst from fluid intake, exertion and elapsed time. Severe dehydration can weaken the protagonist and become life-threatening. Do not invent outcomes.');
     if (keys.includes('activity')) rules.push('Activity may include possible background developments. Keep these separate from established events and consistent with any existing world simulation.');
-    if (keys.some(key => ASSISTANTS.includes(key))) rules.push('Writing assistants give optional ideas and commentary only. Keep them out of the scene, profiles and tracked facts. Pitches should be one or two sentences each. Follow the director exclusively.');
+    if (keys.some(key => ASSISTANTS.includes(key))) rules.push('Writing assistants give optional ideas and commentary only. Keep them out of the scene, profiles and tracked facts. Pitches should be one or two sentences each. Leave choices to the user.');
     if (keys.includes('threads')) rules.push('Identify unresolved threads from the story excerpts and established continuity. Omit resolved threads. Keep suggested payoffs in the threads field only.');
     if (keys.includes('poses')) rules.push('Pose Visuals illustrate the scene only. Never use the drawing or pose choices to infer facts, movement or character intent.');
 }
