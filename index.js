@@ -34,14 +34,16 @@ function change(patch) {
     ctx.chatMetadata[KEY] = { ...ctx.chatMetadata[KEY], ...patch };
     const saving = ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat();
     Promise.resolve(saving).catch(error => toastr.error('Could not save codex settings or edits. ' + error.message));
-    if (patch.edits || patch.pins) tracker.refresh();
-    else tracker.reset();
+    tracker.reset();
 }
 
 function open() {
     if (!getOptions().enabled) return;
     popup?.close();
-    popup = openCodex({ getWorld: () => tracker.compute().world, getOptions, change, draft: tracker.draft, getPrompt: tracker.prompt });
+    popup = openCodex({
+        getWorld: () => tracker.compute().world, getOptions: tracker.directorOptions,
+        change: tracker.saveDirector, draft: tracker.draft, getPrompt: tracker.prompt,
+    });
 }
 
 const hud = createHud({
@@ -116,8 +118,11 @@ async function init() {
         tracker.reset();
     });
     eventSource.on(event_types.MESSAGE_RECEIVED, tracker.received);
-    for (const name of ['MESSAGE_EDITED', 'MESSAGE_UPDATED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED',
-        'MESSAGE_SWIPE_DELETED', 'MORE_MESSAGES_LOADED', 'USER_MESSAGE_RENDERED']) {
+    for (const name of ['MESSAGE_EDITED', 'MESSAGE_DELETED', 'MESSAGE_SWIPE_DELETED']) {
+        if (event_types[name]) eventSource.on(event_types[name], tracker.reset);
+    }
+    for (const name of ['MESSAGE_UPDATED', 'MESSAGE_SWIPED', 'MORE_MESSAGES_LOADED',
+        'CHARACTER_MESSAGE_RENDERED', 'USER_MESSAGE_RENDERED']) {
         if (event_types[name]) eventSource.on(event_types[name], tracker.refresh);
     }
     tracker.refresh();

@@ -1,6 +1,6 @@
 import { hudKeys } from './hudData.js';
 import { historyFor, loreFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
-import { makeStored, readTrackerReply, recentText, replayWorld, storedUpdate, trackerText } from './core.js';
+import { activeRecord, applyDirector, makeStored, readTrackerReply, recentText, replayWorld, storedUpdate, trackerText } from './core.js';
 import { buildDraftRequest, buildTrackerRequest, buildWorldPrompt } from './prompt.js';
 
 export const DEFAULTS = {
@@ -33,6 +33,42 @@ export async function request(context, messages, options, profile) {
     return result;
 }
 
+// Mirror the record into SillyTavern's active swipe. Other extensions'
+// extras and older swipes must survive both writes and failed saves.
+async function saveRecord(ctx, message, key, record) {
+    const id = message.swipe_id;
+    if (Number.isInteger(id) && id >= 0 && id < (message.swipes?.length ?? 0)) {
+        message.swipe_info ??= [];
+        message.swipe_info[id] ??= {};
+    }
+    const swipe = message.swipe_info?.[id];
+    message.extra ??= {};
+    if (swipe) {
+        swipe.extra ??= {};
+        // During a switch the live extra may still reference another swipe.
+        if (message.swipe_info.some(other => other !== swipe && other?.extra === message.extra)) {
+            message.extra = { ...message.extra };
+        }
+    }
+    const targets = new Set([message.extra]);
+    if (swipe) targets.add(swipe.extra);
+    const previous = new Map();
+    for (const extra of targets) {
+        previous.set(extra, extra[key]);
+        extra[key] = record;
+    }
+    try {
+        await ctx.saveChat();
+    } catch (error) {
+        for (const [extra, prior] of previous) {
+            if (extra[key] !== record) continue;
+            if (prior === undefined) delete extra[key];
+            else extra[key] = prior;
+        }
+        throw error;
+    }
+}
+
 export function createTracker({ getContext, getOptions = chatSettings, getProfile, getSources = () => SOURCE_DEFAULTS, loadBook, setPrompt, render }) {
     const cache = {};
     let epoch = 0;
@@ -40,10 +76,63 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
     let status = '';
     let timer;
 
-    function compute(end) {
+    function compute(end, skipStoredAt = -1) {
         const ctx = getContext();
         const options = getOptions(ctx);
-        return replayWorld(ctx.chat ?? [], { end, options, pins: options.pins, edits: options.edits, cache });
+        return replayWorld(ctx.chat ?? [], { end, skipStoredAt, options, pins: options.pins, edits: options.edits, cache });
+    }
+
+    function directorOptions() {
+        const ctx = getContext();
+        const { pins, edits } = compute();
+        const message = ctx.chat.at(-1);
+        const swipe = message?.swipe_id;
+        const position = !message ? 'Before the first message'
+            : 'Message ' + ctx.chat.length + (message.swipes?.length > 1 ? ' · Swipe ' + ((swipe ?? 0) + 1) : '');
+        const anchor = { chat: sourceKey(ctx), message, swipe, text: message?.mes };
+        return { ...getOptions(ctx), pins, edits, position, anchor };
+    }
+
+    // Save only the affected entries. An undo is a new change on this
+    // message, so deleting the undo restores the preceding version.
+    async function saveDirector(patch, anchor) {
+        const ctx = getContext();
+        if (!getOptions(ctx).enabled) throw new Error('Open an enabled chat before saving.');
+        const message = ctx.chat.at(-1);
+        if (anchor && (sourceKey(ctx) !== anchor.chat || message !== anchor.message
+            || message?.swipe_id !== anchor.swipe || message?.mes !== anchor.text)) {
+            throw new Error('The message changed. Reopen the entry to save it on the current message.');
+        }
+        if (!message) {
+            // No timeline yet. Use the same baseline as older chats.
+            const before = ctx.chatMetadata.wbu_codex;
+            const next = { ...before, edits: structuredClone(before?.edits ?? {}), pins: { ...before?.pins } };
+            applyDirector(next, patch);
+            ctx.chatMetadata.wbu_codex = next;
+            try {
+                await (ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat());
+            } catch (error) {
+                if (ctx.chatMetadata.wbu_codex === next) ctx.chatMetadata.wbu_codex = before;
+                throw error;
+            } finally {
+                refresh();
+            }
+            return;
+        }
+        const previous = activeRecord(message, 'wbu_director');
+        const record = { ...previous, swipe: message.swipe_id };
+        if (patch.pins) record.pins = { ...previous?.pins, ...patch.pins };
+        if (patch.edits) {
+            record.edits = { ...previous?.edits };
+            for (const kind of ['npcs', 'locations']) {
+                if (patch.edits[kind]) record.edits[kind] = { ...record.edits[kind], ...patch.edits[kind] };
+            }
+        }
+        try {
+            await saveRecord(ctx, message, 'wbu_director', record);
+        } finally {
+            refresh();
+        }
     }
 
     function prompt(end = getContext().chat.length - 1) {
@@ -124,33 +213,10 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
             const lore = sources.updateLore === 'off' ? undefined
                 : await loreFor(sources.updateLore, sources.books, recent, '', loadBook);
             if (!current() || !unchanged()) return;
-            const messages = buildTrackerRequest(compute(index - 1).world, recent, options, lore);
+            const messages = buildTrackerRequest(compute(index, index).world, recent, options, lore);
             const { update, truncated } = await request(ctx, messages, options, profile);
             if (!current() || !unchanged()) return;
-            const now = getContext();
-            message.extra ??= {};
-            const stored = makeStored(message, update);
-            const swipe = message.swipe_info?.[swipeId];
-            if (swipe) swipe.extra ??= {};
-            const targets = new Set([message.extra]);
-            if (swipe) targets.add(swipe.extra);
-            const previous = new Map();
-            for (const extra of targets) {
-                previous.set(extra, extra.wbu_codex);
-                extra.wbu_codex = stored;
-            }
-            try {
-                await now.saveChat();
-            } catch (error) {
-                // Keep the last successful version if persistence fails, unless
-                // another update has already replaced this one.
-                for (const [extra, prior] of previous) {
-                    if (extra.wbu_codex !== stored) continue;
-                    if (prior === undefined) delete extra.wbu_codex;
-                    else extra.wbu_codex = prior;
-                }
-                throw error;
-            }
+            await saveRecord(getContext(), message, 'wbu_codex', makeStored(message, update));
             if (truncated) return 'Partial reply saved. Retry for a full update.';
             if (hudKeys(options).length && !update.hud) return 'Codex updated. The model omitted the HUD. Retry Update.';
             return 'Updated';
@@ -221,5 +287,5 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         return entry;
     }
 
-    return { refresh, reset, update, received, intercept, compute, prompt, draft };
+    return { refresh, reset, update, received, intercept, compute, prompt, draft, directorOptions, saveDirector };
 }

@@ -54,7 +54,7 @@ function groups(kind, options) {
 
 function editor(pane, { kind, entry, options, draft, save, cancel }) {
     const form = el('form', 'wbu-editor');
-    const hint = el('small', '', 'Your changes take priority in this chat. Clear a field to let the tracker write it again.');
+    const hint = el('small', '', 'Changes take priority from this point forward. Clear a field to let the tracker write it again.');
     const fields = fieldsFor(kind, options);
     const inputs = {};
     const error = el('div', 'wbu-error');
@@ -114,7 +114,7 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
         form.append(group);
     }
     form.append(actions);
-    form.addEventListener('submit', event => {
+    form.addEventListener('submit', async event => {
         event.preventDefault();
         const raw = Object.fromEntries(fields.map(key => [key, inputs[key].value.trim()]));
         const clean = normalizeUpdate({ [kind]: [raw] }, options)?.[kind][0];
@@ -123,8 +123,10 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
             return pane.scrollTo(0, 0);
         }
         try {
-            save(clean, fields.filter(key => raw[key] !== formText(entry?.[key])));
+            submit.disabled = true;
+            await save(clean, fields.filter(key => raw[key] !== formText(entry?.[key])));
         } catch (err) {
+            submit.disabled = false;
             error.textContent = err.message;
             pane.scrollTo(0, 0);
         }
@@ -137,7 +139,9 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
     const dialog = el('dialog');
     dialog.id = 'wbu-codex';
     const head = el('header', 'wbu-actions');
-    head.append(el('h2', '', 'Story codex'), button('Close', () => dialog.close()));
+    const position = el('small', 'wbu-position');
+    position.title = 'Edits and pins follow the latest message and swipe. Removing that message restores earlier changes.';
+    head.append(el('h2', '', 'Story codex'), position, button('Close', () => dialog.close()));
     const tabs = el('div', 'wbu-actions wbu-tabs');
     const layout = el('div', 'wbu-layout');
     const sidebar = el('div', 'wbu-sidebar');
@@ -155,26 +159,29 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
     let selected = '';
     let editing = false;
 
+    function reportError(error) {
+        toastr.error('Could not save the codex change. ' + error.message);
+    }
+
     function edit(entry) {
         const options = getOptions();
         editing = true;
         sidebar.hidden = tabs.hidden = true;
         editor(pane, { kind, entry, options, draft, cancel: draw,
-            save(clean, changed) {
+            async save(clean, changed) {
                 const key = (entry && overrideKey(entry, options.edits?.[kind])) || nameKey(clean.name);
                 if (!entry && getWorld()[kind].some(item => profileNames(item).some(n => nameKey(n) === key))) {
                     throw new Error('That name already exists. Edit the existing entry or choose another name.');
                 }
-                const rows = { ...options.edits?.[kind] };
-                const patch = normalizeProfile(kind, rows[key]) ?? { name: clean.name };
+                const previous = options.edits?.[kind]?.[key];
+                const patch = normalizeProfile(kind, previous) ?? { name: clean.name };
                 for (const field of changed) {
                     if (clean[field]) patch[field] = clean[field];
                     else delete patch[field];
                 }
                 if (entry && !changed.length) return draw();
-                if (entry && Object.keys(patch).length === 1 && Object.keys(rows[key] ?? {}).length > 1) delete rows[key];
-                else rows[key] = patch;
-                change({ edits: { ...options.edits, [kind]: rows } });
+                const release = entry && Object.keys(patch).length === 1 && Object.keys(previous ?? {}).length > 1;
+                await change({ edits: { [kind]: { [key]: release ? null : patch } } }, options.anchor);
                 selected = nameKey(clean.name);
                 search.value = '';
                 draw();
@@ -186,6 +193,7 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
         editing = false;
         const world = getWorld();
         const options = getOptions();
+        position.textContent = options.position;
         const keys = ['npcs', 'locations'];
         if (options.news) keys.push('news');
         if (options.alife) keys.push('alife');
@@ -243,15 +251,11 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
         pane.append(el('h3', '', entry.name));
         const actions = el('div', 'wbu-actions');
         if (kind === 'npcs') {
-            const pins = { ...options.pins };
-            const pinned = overrideKey(entry, pins);
+            const pinned = overrideKey(entry, options.pins);
             actions.append(el('small', '', entry.major ? 'Major' : 'Minor'));
             for (const tier of pinned ? [null] : ['major', 'minor']) {
                 actions.append(button(tier ? 'Pin ' + tier : 'Unpin', () => {
-                    if (tier) pins[selected] = tier;
-                    else delete pins[pinned];
-                    change({ pins });
-                    draw();
+                    change({ pins: { [pinned ?? selected]: tier } }, options.anchor).catch(reportError);
                 }));
             }
         }
@@ -275,10 +279,7 @@ export function openCodex({ getWorld, getOptions, change, draft, getPrompt }) {
             if (edited) {
                 actions.append(button('Undo edits', () => {
                     if (!confirm('Remove your saved version? Only automatically tracked details will remain.')) return;
-                    const rows = { ...options.edits[kind] };
-                    delete rows[edited];
-                    change({ edits: { ...options.edits, [kind]: rows } });
-                    draw();
+                    change({ edits: { [kind]: { [edited]: null } } }, options.anchor).catch(reportError);
                 }));
             }
         }

@@ -238,3 +238,175 @@ test('same chat name under a different character or group invalidates in-flight 
         }
     }
 });
+
+test('rewinding restores complete story state, including director entries, HUD and simulations, without a call', async () => {
+    const { tracker, ctx, state, options } = host({
+        alife: true, nemesis: true, news: true, hud: true, hudTools: ['inventory', 'health', 'plot', 'poses'],
+    });
+    let count = 0;
+    ctx.generateRaw = async () => {
+        const late = ++count > 1;
+        const place = late ? 'Island' : 'Pier';
+        return JSON.stringify({
+            scene: { location: place, npcs: ['Adel'] },
+            npcs: [{ name: 'Adel', tone: place, nemesis: 'Rival at ' + place, alife: 'Boat at ' + place }],
+            locations: [{ name: place, vibe: 'Fog at ' + place }],
+            alife: { goals: ['Adel — reach ' + place] },
+            news: [{ name: place, event: 'Rain at ' + place }],
+            hud: { location: place, inventory: [place], health: [{ name: 'Adel', percent: late ? 30 : 100 }],
+                plot: { logical: 'Idea at ' + place }, poses: [{ name: 'Adel', pose: late ? 'run' : 'sit' }] },
+        });
+    };
+    await tracker.update();
+    await tracker.saveDirector({ pins: { adel: 'minor' } });
+    await tracker.saveDirector({ edits: { npcs: { adel: { name: 'Adel', role: 'Pilot' } } } });
+    const first = structuredClone(tracker.compute());
+    const firstPrompt = state.prompt;
+    assert.equal(first.world.npcs[0].major, false);
+    assert.equal(first.world.npcs[0].role, 'Pilot');
+    assert.match(firstPrompt, /Pilot/);
+    assert.doesNotMatch(firstPrompt, /Idea at|poses/);
+    ctx.chat.push({ mes: 'Sail on.', is_user: true });
+    await tracker.saveDirector({ edits: { locations: { inn: { name: 'Inn', layout: 'Two floors' } } } });
+    const direction = structuredClone(tracker.compute());
+    assert.equal(direction.lastTracked, 1);
+    assert.equal(direction.world.locations.length, 2);
+    ctx.chat.push({ mes: 'Adel docks at the island.' });
+    await tracker.update();
+    await tracker.saveDirector({ pins: { adel: 'major' } });
+    await tracker.saveDirector({ edits: { npcs: { adel: { name: 'Adel', role: 'Spy' }, sol: { name: 'Sol' } } } });
+    const later = structuredClone(tracker.compute());
+    assert.equal(later.world.npcs[0].majorWhy, 'pinned');
+    assert.equal(later.world.npcs[0].role, 'Spy');
+    assert.equal(later.world.hud.health[0].percent, 30);
+    assert.equal(later.world.news.length, 2);
+    assert.equal(later.world.hud.plot.logical, 'Idea at Island');
+    assert.equal(options.edits, undefined);
+    assert.equal(options.pins, undefined);
+    assert.deepEqual(tracker.compute(1), first);
+    ctx.chat = JSON.parse(JSON.stringify(ctx.chat));
+    tracker.reset();
+    assert.deepEqual(tracker.compute(), later);
+    const removed = ctx.chat.pop();
+    tracker.reset();
+    assert.deepEqual(tracker.compute(), direction);
+    assert.doesNotMatch(state.prompt, /Island|Spy|Sol/);
+    const user = ctx.chat.pop();
+    tracker.reset();
+    assert.deepEqual(tracker.compute(), first);
+    assert.equal(state.prompt, firstPrompt);
+    ctx.chat.push(user, removed);
+    tracker.refresh();
+    assert.deepEqual(tracker.compute(), later);
+    ctx.chat.length = 1;
+    tracker.reset();
+    assert.equal(state.prompt, '');
+    assert.equal(state.world.hud, undefined);
+    assert.equal(state.world.npcs.length, 0);
+    assert.equal(count, 2);
+});
+
+test('director changes and automatic records follow the selected swipe even with identical text', async () => {
+    const { tracker, ctx, state } = host();
+    const m = ctx.chat[1];
+    m.swipes = [m.mes, m.mes];
+    await tracker.update();
+    await tracker.saveDirector({ edits: { npcs: { adel: { name: 'Adel', role: 'First captain' } } } });
+    const first = structuredClone(tracker.compute());
+    assert.equal(m.swipe_info[0].extra.test, 1);
+    assert.deepEqual(m.extra.wbu_director, m.swipe_info[0].extra.wbu_director);
+    m.extra = m.swipe_info[0].extra;
+    m.swipe_id = 1; // Live extra can still describe the old swipe during an event.
+    tracker.refresh();
+    assert.equal(state.prompt, '');
+    assert.equal(state.world.npcs.length, 0);
+    await tracker.saveDirector({ edits: { npcs: { adel: { name: 'Adel', role: 'Other captain' } } } });
+    await tracker.update();
+    assert.match(state.prompt, /Other captain/);
+    await tracker.intercept(null, null, null, 'swipe');
+    assert.equal(state.prompt, '');
+    m.swipe_id = 0;
+    tracker.refresh();
+    assert.deepEqual(tracker.compute(), first);
+    assert.match(state.prompt, /First captain/);
+    m.swipes.shift();
+    m.swipe_info.shift();
+    tracker.reset();
+    assert.match(state.prompt, /Other captain/);
+    assert.doesNotMatch(state.prompt, /First captain/);
+});
+
+test('undo and unpin are reversible, including legacy manual entries and untracked messages', async () => {
+    const edits = { npcs: { adel: { name: 'Adel', tone: 'Original' } } };
+    const pins = { adel: 'major' };
+    const { tracker, ctx, options } = host({ edits, pins });
+    await tracker.update();
+    ctx.chat.push({ mes: 'Later.' });
+    await tracker.saveDirector({ edits: { npcs: { adel: null } }, pins: { adel: null } });
+    assert.equal(tracker.compute().world.npcs[0].tone, undefined);
+    assert.equal(tracker.compute().world.npcs[0].major, false);
+    assert.equal(tracker.compute().repliesSince, 1);
+    assert.deepEqual(tracker.directorOptions().pins, {});
+    assert.equal(options.edits.npcs.adel.tone, 'Original');
+    assert.equal(options.pins.adel, 'major');
+    ctx.chat.pop();
+    assert.equal(tracker.compute().world.npcs[0].tone, 'Original');
+    assert.equal(tracker.compute().world.npcs[0].majorWhy, 'pinned');
+});
+
+test('a repeat update keeps manual corrections without treating a prior automatic result as evidence', async () => {
+    const { tracker, calls, state } = host();
+    await tracker.update();
+    await tracker.saveDirector({ edits: { npcs: { adel: { name: 'Adel', role: 'Captain' } } } });
+    await tracker.update();
+    const { prior } = JSON.parse(calls[1][1].content);
+    assert.match(prior, /Captain/);
+    assert.doesNotMatch(prior, /Long bar|Patient/);
+    assert.match(state.prompt, /Captain/);
+});
+
+test('failed director saves roll back both extras and preserve the earlier version', async () => {
+    const { tracker, ctx } = host();
+    await tracker.saveDirector({ pins: { adel: 'major' } });
+    const m = ctx.chat[1];
+    const saved = m.extra.wbu_director;
+    ctx.saveChat = async () => { throw new Error('disk full'); };
+    await assert.rejects(tracker.saveDirector({ pins: { adel: null } }), /disk full/);
+    assert.equal(m.extra.wbu_director, saved);
+    assert.equal(m.swipe_info[0].extra.wbu_director, saved);
+    assert.equal(tracker.directorOptions().pins.adel, 'major');
+});
+
+test('entries saved before the first message provide a baseline after clearing all messages', async () => {
+    const { tracker, ctx } = host();
+    ctx.chat = [];
+    await tracker.saveDirector({ edits: { locations: { home: { name: 'Home', vibe: 'Sunny' } } } });
+    ctx.chat.push({ mes: 'A new arrival.' });
+    await tracker.saveDirector({ edits: { locations: { home: { name: 'Home', vibe: 'Dark' } } } });
+    assert.equal(tracker.compute().world.locations[0].vibe, 'Dark');
+    ctx.chat.pop();
+    assert.equal(tracker.compute().world.locations[0].vibe, 'Sunny');
+});
+
+test('an editor opened on a deleted message cannot write into the restored story', async () => {
+    const { tracker, ctx, state } = host();
+    const { anchor } = tracker.directorOptions();
+    ctx.chat.pop();
+    tracker.reset();
+    await assert.rejects(tracker.saveDirector({ pins: { adel: 'major' } }, anchor), /message changed/);
+    assert.equal(state.saved, 0);
+    assert.equal(ctx.chat[0].extra, undefined);
+});
+
+test('new swipes without an existing info slot retain separate manual records', async () => {
+    const { tracker, ctx } = host();
+    const message = ctx.chat[1];
+    message.swipes = [message.mes, message.mes];
+    delete message.swipe_info;
+    await tracker.saveDirector({ pins: { adel: 'minor' } });
+    message.swipe_id = 1;
+    await tracker.saveDirector({ pins: { adel: 'major' } });
+    assert.equal(tracker.compute().pins.adel, 'major');
+    message.swipe_id = 0;
+    assert.equal(tracker.compute().pins.adel, 'minor');
+});

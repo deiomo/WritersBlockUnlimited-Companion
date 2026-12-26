@@ -8,9 +8,23 @@ A SillyTavern extension for the Writer's Block Unlimited V5 preset. It keeps a s
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
 3. Check **Keep codex on across chats** to enable it everywhere, or **Enable the codex for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.5.0 preserves your existing choices. Cross-chat activation is opt-in.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.6.0 preserves existing chats and settings. New manual changes follow the message where you save them.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
+
+## Rewinding a story
+
+The codex header shows the current message and, when there are alternatives, the selected swipe. Changes follow the chat automatically. No setup or extra AI request is needed to rewind.
+
+For example, if a character is healthy at the bridge and later gets injured at the palace, deleting the palace scene restores the earlier health and location. A character you created while at the palace also disappears from the codex when you remove the message where you saved them.
+
+- **Delete recent messages** to return to the state recorded through the last remaining message. Characters, locations, tracker values, HUD ideas and poses, A-Life, Nemesis, news and story context follow the remaining records. Story context still excludes assistant suggestions and visuals.
+- **Switch swipes** to see the selected alternative’s records. A fresh alternative has no automatic record until it gets an update. Swipe back to see the original again. Swipe and regenerate requests leave out the reply being replaced.
+- **Save an entry, edit, undo, pin or unpin** to attach that change to the latest message, including a user message. Deleting an undo brings the earlier edit back. Changes made on the same message and swipe share one position. An unsaved draft has no effect.
+- **Edit the text of a reply** to invalidate its automatic record. Click **Update** to refresh the latest edited reply. Manual changes stay attached to the message. Removing or editing a message in the middle leaves later messages and their own records in place.
+- **Choose an update schedule**. With manual or less frequent updates, the HUD shows the most recent tracked reply that remains. Select **After each reply** for the finest automatic history. Repeating an update on one reply replaces its automatic record.
+
+Old manual profiles, edits and pins saved before version 0.6.0 have no recorded message position. They form the starting point of that chat, as do entries you create before the first message. Rewinding changes the story data while keeping your current settings, including HUD tools, connection profiles and lorebook access.
 
 ## Switching characters and chats
 
@@ -103,7 +117,7 @@ The companion uses the [Writer’s Workbench](https://github.com/deiomo/Writers-
 - **Update** reads the latest story reply and recent context. After the first eligible reply, choose every reply, every two or three replies, or manual updates. New chats start with the codex off unless **Keep codex on across chats** is enabled.
 - **Codex** above the chat box opens Characters and Locations. Search by name or detail. The tracker records established details such as voice, relationships, appearance, personality, layout, atmosphere and landmarks. It includes the protagonist and treats the director's input as directions.
 - **+ New** lets you write an entry yourself or give the model a brief. Try “A ferry operator who remembers everyone by their shoes.” Choose **Draft from brief**, review the fields and **Save entry**. Drafts may invent details and stay out of the story until saved.
-- **Edit** gives your changed fields priority across the chat, including swipes. Clear an edited field to return it to the tracker. **Undo edits** removes your saved version, including a manually created entry if it has no automatic record.
+- **Edit** gives your changed fields priority from the current message and swipe forward. Clear an edited field to return it to the tracker. **Undo edits** removes your saved version, including a manually created entry if it has no automatic record.
 - **Pin major** gives a character more space when present or mentioned. **Pin minor** keeps notes brief. **Unpin** restores automatic ranking based on recurrence, model labels and any enabled A-Life threads.
 - **Story context** shows the current continuity notes for the next normal reply. Characters and locations present or mentioned recently receive details. Other entries may appear by name. Disable **Use saved details in story replies** to keep the codex for your own reference.
 
@@ -127,7 +141,7 @@ The model develops these during codex updates. Simulated possibilities are label
 
 Cross-chat activation, AI connection preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Renaming a chat can reset its source selection. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
 
-Automatic updates are stored in `message.extra.wbu_codex` and the current swipe. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual edits, pins and per-chat switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
+Automatic updates are stored in `message.extra.wbu_codex` and the current swipe. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual changes are stored in `message.extra.wbu_director` and the active swipe. Starting entries and per-chat switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
 
 If an update fails, check the status above the chat box, verify your connection supports JSON replies and try **Update** again. A missing profile must be reselected.
 

@@ -510,32 +510,68 @@ export function readTrackerReply(text, options) {
     return { update: null, truncated: false, hadJson };
 }
 
-/** The saved tracker update of a message, if it still matches the message's text. */
+// A swipe's own extras are authoritative, including after deleting an earlier
+// swipe. Older messages may only have the live extra. Never borrow another
+// swipe's record just because its text happens to be identical.
+export function activeRecord(message, key) {
+    const id = message?.swipe_id;
+    const own = message?.swipe_info?.[id]?.extra?.[key];
+    if (own) return own;
+    const live = message?.extra?.[key];
+    return live?.swipe == null || live.swipe === id ? live : undefined;
+}
+
 export function storedUpdate(message) {
-    const saved = message?.extra?.wbu_codex;
+    const saved = activeRecord(message, 'wbu_codex');
     if (!saved || saved.hash !== hashString(message.mes ?? '')) return null;
     return saved.update ?? null;
 }
 
-/** What to save on a message after a tracker call. */
 export function makeStored(message, update) {
-    return { hash: hashString(message?.mes ?? ''), update, at: Date.now() };
+    return { hash: hashString(message?.mes ?? ''), update, at: Date.now(), swipe: message?.swipe_id };
 }
 
-// Director edits are separate from the automatic timeline. Only edited fields win.
-export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, pins = {}, edits = {} } = {}) {
+// Director changes are per-entry replacements. A null value explicitly
+// releases an earlier pin or override, including a pre-0.6 chat-wide one.
+export function applyDirector(state, changes) {
+    if (!changes) return;
+    function apply(rows, patch) {
+        for (const [key, value] of Object.entries(patch ?? {})) {
+            if (!key || nameKey(key) !== key) continue;
+            if (value === null) delete rows[key];
+            else rows[key] = value;
+        }
+    }
+    apply(state.pins, changes.pins);
+    for (const kind of ['npcs', 'locations']) {
+        if (!changes.edits?.[kind]) continue;
+        state.edits[kind] ??= {};
+        apply(state.edits[kind], changes.edits[kind]);
+    }
+}
+
+export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, pins = {}, edits = {}, skipStoredAt = -1 } = {}) {
     return replayMessages(chat, Math.min(end, chat.length - 1), {
         cache,
         settings: { options, pins, edits },
-        metadata: (message) => JSON.stringify(message?.extra?.wbu_codex),
-        create: () => ({ world: createWorld(), repliesSince: 0, lastTracked: -1 }),
+        metadata: (message, index) => JSON.stringify([
+            index === skipStoredAt ? null : activeRecord(message, 'wbu_codex'),
+            activeRecord(message, 'wbu_director'),
+        ]),
+        create: () => ({
+            world: createWorld(), repliesSince: 0, lastTracked: -1,
+            pins: { ...pins }, edits: structuredClone(edits),
+        }),
         apply(result, message, index) {
-            if (!message || message.is_user || isSystemMessage(message) || isAside(chat, index)) return;
-            const update = storedUpdate(message);
+            if (!message) return;
+            // A manual change can be saved on a direction, greeting or an
+            // untracked turn. It must never count as an automatic update.
+            applyDirector(result, activeRecord(message, 'wbu_director'));
+            if (message.is_user || isSystemMessage(message) || isAside(chat, index)) return;
+            const update = index === skipStoredAt ? null : storedUpdate(message);
             if (update) {
-                // A HUD describes one reply. Never show an older pitch as the latest.
                 delete result.world.hud;
-                applyUpdate(result.world, normalizeUpdate(update, options, true), index, { pins });
+                applyUpdate(result.world, normalizeUpdate(update, options, true), index, { pins: result.pins });
                 result.lastTracked = index;
                 result.repliesSince = 0;
             } else if (storyText(message.mes)) {
@@ -543,7 +579,7 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
             }
         },
         finish(result) {
-            const { world } = result;
+            const { world, edits, pins } = result;
             delete world.pending;
             for (const kind of ['npcs', 'locations']) {
                 for (const item of world[kind]) {
