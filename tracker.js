@@ -1,15 +1,19 @@
 import { hudKeys } from './hudData.js';
-import { historyFor, loreFor, SOURCE_DEFAULTS } from './context.js';
+import { historyFor, loreFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
 import { makeStored, readTrackerReply, recentText, replayWorld, storedUpdate, trackerText } from './core.js';
 import { buildDraftRequest, buildTrackerRequest, buildWorldPrompt } from './prompt.js';
 
 export const DEFAULTS = {
     hud: false, hudSetup: 'directorFancy', hudTools: [],
-    enabled: false, frequency: 1, inject: true, alife: false, nemesis: false, news: false,
+    enabled: false, paused: false, frequency: 1, inject: true, alife: false, nemesis: false, news: false,
 };
 
-export function chatSettings(context) {
-    return { ...DEFAULTS, ...context.chatMetadata?.wbu_codex };
+export function chatSettings(context, keepEnabled = false) {
+    const options = { ...DEFAULTS, ...context.chatMetadata?.wbu_codex };
+    // Resolve the global preference without changing the chat's own switch.
+    if (keepEnabled) options.enabled = !options.paused;
+    if (!context.getCurrentChatId()) options.enabled = false;
+    return options;
 }
 
 export async function request(context, messages, options, profile) {
@@ -29,7 +33,7 @@ export async function request(context, messages, options, profile) {
     return result;
 }
 
-export function createTracker({ getContext, getProfile, getSources = () => SOURCE_DEFAULTS, loadBook, setPrompt, render }) {
+export function createTracker({ getContext, getOptions = chatSettings, getProfile, getSources = () => SOURCE_DEFAULTS, loadBook, setPrompt, render }) {
     const cache = {};
     let epoch = 0;
     let pending = null;
@@ -38,13 +42,13 @@ export function createTracker({ getContext, getProfile, getSources = () => SOURC
 
     function compute(end) {
         const ctx = getContext();
-        const options = chatSettings(ctx);
+        const options = getOptions(ctx);
         return replayWorld(ctx.chat ?? [], { end, options, pins: options.pins, edits: options.edits, cache });
     }
 
     function prompt(end = getContext().chat.length - 1) {
         const ctx = getContext();
-        const options = chatSettings(ctx);
+        const options = getOptions(ctx);
         if (!options.enabled || !options.inject) return '';
         const mentions = recentText(ctx.chat, end, 2).map(m => m.text).join('\n');
         const { world } = compute(end);
@@ -52,7 +56,7 @@ export function createTracker({ getContext, getProfile, getSources = () => SOURC
     }
 
     function refresh() {
-        const options = chatSettings(getContext());
+        const options = getOptions(getContext());
         setPrompt(prompt());
         const latest = options.enabled ? compute() : null;
         render(options, latest?.world ?? null, status, Boolean(pending), latest?.lastTracked ?? -1);
@@ -91,7 +95,7 @@ export function createTracker({ getContext, getProfile, getSources = () => SOURC
     function update(index) {
         if (pending) return pending;
         const ctx = getContext();
-        const options = chatSettings(ctx);
+        const options = getOptions(ctx);
         if (!options.enabled) return;
         const chat = ctx.chat;
         if (index === undefined) {
@@ -104,14 +108,14 @@ export function createTracker({ getContext, getProfile, getSources = () => SOURC
             refresh();
             return;
         }
-        const chatId = ctx.getCurrentChatId();
+        const chatId = sourceKey(ctx);
         const text = message.mes;
         const swipeId = message.swipe_id;
         const sources = getSources();
         const recent = historyFor(chat, index, sources.updateHistory);
         function unchanged() {
             const now = getContext();
-            return now.getCurrentChatId() === chatId && now.chat[index] === message
+            return sourceKey(now) === chatId && now.chat[index] === message
                 && message.mes === text && message.swipe_id === swipeId
                 && JSON.stringify(historyFor(now.chat, index, sources.updateHistory)) === JSON.stringify(recent);
         }
@@ -159,13 +163,14 @@ export function createTracker({ getContext, getProfile, getSources = () => SOURC
         const index = Number(id);
         const message = ctx.chat[index];
         const token = epoch;
-        if (type === 'first_message' || !chatSettings(ctx).enabled || !message || message.is_user) return;
+        if (type === 'first_message' || !getOptions(ctx).enabled || !message || message.is_user) return;
+        const chatId = sourceKey(ctx);
         clearTimeout(timer);
         timer = setTimeout(async () => {
             if (pending) await pending;
             const now = getContext();
-            const options = chatSettings(now);
-            if (token !== epoch || !options.enabled || !options.frequency || now.chat[index] !== message
+            const options = getOptions(now);
+            if (token !== epoch || sourceKey(now) !== chatId || !options.enabled || !options.frequency || now.chat[index] !== message
                 || index !== now.chat.length - 1 || storedUpdate(message) || !trackerText(now.chat, index)) return;
             const { lastTracked, repliesSince } = compute();
             if (lastTracked < 0 || repliesSince >= options.frequency) await update(index);
@@ -175,7 +180,7 @@ export function createTracker({ getContext, getProfile, getSources = () => SOURC
     async function intercept(_chat, _size, _abort, type) {
         const ctx = getContext();
         const token = epoch;
-        const options = chatSettings(ctx);
+        const options = getOptions(ctx);
         if (!options.enabled || !options.inject) return setPrompt('');
         const redo = ['swipe', 'regenerate'].includes(type) && !ctx.chat.at(-1)?.is_user;
         if (pending && !redo && type !== 'quiet') {
@@ -193,8 +198,8 @@ export function createTracker({ getContext, getProfile, getSources = () => SOURC
         if (pending) throw new Error('Wait for the current update to finish.');
         const ctx = getContext();
         const token = epoch;
-        const chatId = ctx.getCurrentChatId();
-        const options = chatSettings(ctx);
+        const chatId = sourceKey(ctx);
+        const options = getOptions(ctx);
         if (!options.enabled) throw new Error('Enable the codex for this chat first.');
         const profile = getProfile(kind);
         const sources = getSources();
@@ -202,7 +207,7 @@ export function createTracker({ getContext, getProfile, getSources = () => SOURC
         const excerpts = history(ctx.chat);
         const checkCurrent = () => {
             const now = getContext();
-            if (token !== epoch || now.getCurrentChatId() !== chatId || JSON.stringify(history(now.chat)) !== JSON.stringify(excerpts)) {
+            if (token !== epoch || sourceKey(now) !== chatId || JSON.stringify(history(now.chat)) !== JSON.stringify(excerpts)) {
                 throw new Error('The chat or context settings changed. Draft again.');
             }
         };

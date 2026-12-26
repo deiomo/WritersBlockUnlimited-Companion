@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { connectionFor, historyFor, loreFor, SOURCE_DEFAULTS } from './context.js';
+import { connectionFor, historyFor, loreFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
 import { createTracker } from './tracker.js';
-import { createSettings, sourceHelp, sourceKey } from './settings.js';
+import { bookFilter, createSettings, searchText, sourceHelp } from './settings.js';
 
 const book = { entries: {
     0: { comment: 'Ari', key: ['Ari'], content: '<Ari>Wears green</Ari>', matchWholeWords: true },
@@ -153,4 +153,15 @@ test('menu explains which task can read books and which text triggers keyword ma
     assert.match(shared.readers, /same books/);
     assert.match(shared.drafts, /description or the selected messages/);
     assert.match(shared.updates, /spoilers/);
+});
+
+test('lorebook search matches partial names, accents, literal symbols and selected books only', () => {
+    const title = searchText('Café [West] — City Guide');
+    assert.equal(bookFilter(' gui   CAFE ', false)(title, false), true);
+    assert.equal(bookFilter('café [', false)(title, true), true);
+    assert.equal(bookFilter('west', true)(title, false), false);
+    assert.equal(bookFilter('west', true)(title, true), true);
+    assert.equal(bookFilter('east', true)(title, true), false);
+    assert.equal(bookFilter(' ', false)(title, false), true);
+    assert.equal(bookFilter('東京', false)(searchText('東京の本'), false), true);
 });

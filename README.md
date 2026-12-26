@@ -6,11 +6,27 @@ A SillyTavern extension for the Writer's Block Unlimited V5 preset. It keeps a s
 
 1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 24 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
-3. Turn on **Enable the codex for this chat**. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
+3. Check **Keep codex on across chats** to enable it everywhere, or **Enable the codex for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.4.2 keeps your existing choices. The menu now groups chat history and lorebook access by task.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.5.0 preserves your existing choices. Cross-chat activation is opt-in.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
+
+## Switching characters and chats
+
+Check **Keep codex on across chats** once. It stays on for existing and new chats, including group chats, and survives a reload. Switching chats restores the current story’s notes without requesting an AI update. By default the next eligible story reply triggers an update, which can cost money. Set **When to update** separately for each chat.
+
+- **Pause the codex in this chat** stops updates and sharing, hides the HUD and keeps the saved codex. Uncheck it to resume. The pause applies only while cross-chat activation is on.
+- Turn **Keep codex on across chats** off to restore each chat’s own enable switch. Previously enabled chats stay enabled.
+- Each chat keeps its own profiles, pins, edits, HUD tools, world systems, history limits and lorebook selection. Your saved AI connection choices and HUD position still apply across chats.
+
+## Finding lorebooks
+
+Open **Chat history & lorebooks**. Choose **Keyword matches** or **Any enabled entry** for updates or new profiles to show **Choose lorebooks**.
+
+Type part of a book’s name in **Search lorebooks by name**. For example, `west cafe` finds *Café in Westport*. Search uses titles only. It reads no entries and makes no AI requests. Use **Selected only** to review checked books, including any that have become unavailable. **Clear** or Escape removes the search text. Switching chats clears both filters.
+
+Filtering never changes which books the AI can read. Hidden selections still count. Uncheck a book to remove it from this chat’s selection. If a book has moved or been renamed, choose **Refresh list** and select its current name.
 
 ## What can the AI read?
 
@@ -84,7 +100,7 @@ The companion uses the [Writer’s Workbench](https://github.com/deiomo/Writers-
 
 ## Direct a scene
 
-- **Update** reads the latest story reply and recent context. After the first eligible reply, choose every reply, every two or three replies, or manual updates. A new chat starts with the codex off.
+- **Update** reads the latest story reply and recent context. After the first eligible reply, choose every reply, every two or three replies, or manual updates. New chats start with the codex off unless **Keep codex on across chats** is enabled.
 - **Codex** above the chat box opens Characters and Locations. Search by name or detail. The tracker records established details such as voice, relationships, appearance, personality, layout, atmosphere and landmarks. It includes the protagonist and treats the director's input as directions.
 - **+ New** lets you write an entry yourself or give the model a brief. Try “A ferry operator who remembers everyone by their shoes.” Choose **Draft from brief**, review the fields and **Save entry**. Drafts may invent details and stay out of the story until saved.
 - **Edit** gives your changed fields priority across the chat, including swipes. Clear an edited field to return it to the tracker. **Undo edits** removes your saved version, including a manually created entry if it has no automatic record.
@@ -109,9 +125,9 @@ The model develops these during codex updates. Simulated possibilities are label
 
 ## Model calls and storage
 
-Profile preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Renaming a chat can reset its source selection. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
+Cross-chat activation, AI connection preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Renaming a chat can reset its source selection. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
 
-Automatic updates are stored in `message.extra.wbu_codex` and the current swipe. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual edits, pins and switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
+Automatic updates are stored in `message.extra.wbu_codex` and the current swipe. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual edits, pins and per-chat switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
 
 If an update fails, check the status above the chat box, verify your connection supports JSON replies and try **Update** again. A missing profile must be reselected.
 

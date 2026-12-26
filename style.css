@@ -357,13 +357,48 @@
 #wbu-settings [data-action="reload"] {
     flex: none;
 }
+#wbu-settings .wbu-book-search, #wbu-settings .wbu-book-filters {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 10px 0;
+}
+#wbu-settings .wbu-book-filters {
+    flex-wrap: wrap;
+    font-size: 0.94em;
+}
+#wbu-settings #wbu-book-query {
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 36px;
+    padding-inline: 10px;
+    font: inherit;
+    font-size: 0.94em;
+    border-radius: 7px;
+}
+#wbu-settings #wbu-book-query::-webkit-search-cancel-button {
+    display: none;
+}
+#wbu-settings [data-action="clear-search"] {
+    flex: none;
+}
+#wbu-settings #wbu-book-count {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+#wbu-settings #wbu-books label:has(input:checked) {
+    background: var(--wbu-tint);
+    border-radius: 6px;
+}
 #wbu-settings #wbu-books {
     max-height: 12em;
     overflow-y: auto;
     margin-top: 6px;
 }
 #wbu-settings #wbu-books label {
-    padding: 6px 3px;
+    padding: 7px 6px;
 }
 #wbu-settings :is(#wbu-status, #wbu-book-status) {
     padding: 8px 10px;

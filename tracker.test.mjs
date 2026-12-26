@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { createTracker, DEFAULTS } from './tracker.js';
+import { chatSettings, createTracker, DEFAULTS } from './tracker.js';
 
 const result = JSON.stringify({
     scene: { location: 'Cafe', npcs: ['Adel'] },
@@ -23,6 +23,7 @@ function host(overrides = {}) {
     };
     const tracker = createTracker({
         getContext: () => ctx,
+        getOptions: context => chatSettings(context, state.across),
         getProfile: () => state.profile,
         setPrompt: text => { state.prompt = text; },
         render: (_options, world, status, busy) => Object.assign(state, { world, status, busy }),
@@ -159,4 +160,81 @@ test('save errors restore the previous message and swipe data', async () => {
     assert.equal(message.swipe_info[0].extra.wbu_codex, first);
     assert.match(state.status, /Storage unavailable/);
     assert.doesNotMatch(state.prompt, /Lost/);
+});
+
+test('keep-on follows chat changes without merging story state or overwriting the old preference', async () => {
+    const { ctx, state, tracker, calls, options } = host({ enabled: false, hud: true });
+    assert.equal(chatSettings(ctx).enabled, false);
+    state.across = true;
+    tracker.reset();
+    assert.equal(calls.length, 0);
+    await tracker.update();
+    assert.match(state.prompt, /Adel/);
+    const original = ctx.chat;
+    state.id = 'B';
+    ctx.chatMetadata = {};
+    ctx.chat = [{ mes: 'Another story.' }];
+    tracker.reset();
+    assert.equal(state.prompt, '');
+    assert.deepEqual(state.world.npcs, []);
+    assert.equal(chatSettings(ctx, true).hud, false);
+    assert.equal(calls.length, 1);
+    tracker.received(0);
+    await wait(90);
+    assert.equal(calls.length, 2);
+    assert.doesNotMatch(calls[1][1].content, /Adel/);
+    assert.deepEqual(ctx.chatMetadata, {});
+    state.id = 'A';
+    ctx.chatMetadata = { wbu_codex: options };
+    ctx.chat = original;
+    tracker.reset();
+    assert.match(state.prompt, /Adel/);
+    state.across = false;
+    tracker.reset();
+    assert.equal(options.enabled, false);
+    assert.equal(state.world, null);
+    assert.equal(state.prompt, '');
+});
+
+test('pause stops automatic updates, drafts and injection only in that chat', async () => {
+    const { tracker, ctx, state, calls, options } = host();
+    state.across = true;
+    await tracker.update();
+    options.paused = true;
+    tracker.reset();
+    assert.equal(state.prompt, '');
+    assert.equal(state.world, null);
+    await tracker.update();
+    await assert.rejects(tracker.draft('npcs', 'Ari'), /Enable/);
+    ctx.chat.push({ mes: 'New line.' });
+    tracker.received(2);
+    await wait(90);
+    assert.equal(calls.length, 1);
+    assert.equal(chatSettings(ctx, false).enabled, true);
+    assert.equal(chatSettings({ ...ctx, chatMetadata: {} }, true).enabled, true);
+    assert.equal(chatSettings({ ...ctx, getCurrentChatId: () => null }, true).enabled, false);
+    options.paused = false;
+    tracker.reset();
+    assert.match(state.prompt, /Adel/);
+});
+
+test('same chat name under a different character or group invalidates in-flight work', async () => {
+    for (const task of ['update', 'draft']) {
+        for (const change of [ctx => { ctx.characterId = 1; }, ctx => { ctx.groupId = 'party'; }]) {
+            const { ctx, tracker, state } = host();
+            ctx.characterId = 0;
+            ctx.characters = [{ avatar: 'a.png' }, { avatar: 'b.png' }];
+            let complete, ready;
+            const started = new Promise(resolve => { ready = resolve; });
+            ctx.generateRaw = () => new Promise(resolve => { complete = resolve; ready(); });
+            const action = task === 'update' ? tracker.update() : tracker.draft('npcs', 'Ari');
+            await started;
+            change(ctx);
+            complete(result);
+            if (task === 'draft') await assert.rejects(action, /changed/);
+            else await action;
+            assert.equal(state.saved, 0);
+            assert.equal(ctx.chat[1].extra, undefined);
+        }
+    }
 });

@@ -6,7 +6,8 @@ import { createSettings } from './settings.js';
 import { openCodex, renderBar } from './ui.js';
 
 const KEY = 'wbu_codex';
-const getOptions = () => chatSettings(getContext());
+const keepEnabled = () => extension_settings[KEY]?.keepEnabled === true;
+const getOptions = (ctx = getContext()) => chatSettings(ctx, keepEnabled());
 let popup;
 let root;
 
@@ -30,7 +31,7 @@ const preferences = createSettings({
 function change(patch) {
     const ctx = getContext();
     if (!ctx.chatMetadata || !ctx.getCurrentChatId()) return;
-    ctx.chatMetadata[KEY] = { ...getOptions(), ...patch };
+    ctx.chatMetadata[KEY] = { ...ctx.chatMetadata[KEY], ...patch };
     const saving = ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat();
     Promise.resolve(saving).catch(error => toastr.error('Could not save codex settings or edits. ' + error.message));
     if (patch.edits || patch.pins) tracker.refresh();
@@ -53,7 +54,7 @@ const hud = createHud({
 });
 
 const tracker = createTracker({
-    getContext,
+    getContext, getOptions,
     getProfile: preferences.getProfile,
     getSources: preferences.getSources,
     loadBook,
@@ -61,6 +62,10 @@ const tracker = createTracker({
     render(options, world, status, busy, lastTracked) {
         if (!root) return;
         preferences.sync();
+        const across = keepEnabled();
+        root.querySelector('#wbu-keep-enabled').checked = across;
+        root.querySelector('#wbu-local-enable').hidden = across;
+        root.querySelector('#wbu-local-pause').hidden = !across;
         const active = Boolean(getContext().getCurrentChatId());
         for (const input of root.querySelectorAll('[data-setting]')) {
             const value = options[input.dataset.setting];
@@ -69,8 +74,12 @@ const tracker = createTracker({
             else input.value = value;
         }
         root.querySelector('#wbu-controls').hidden = !options.enabled;
+        if (!options.enabled) {
+            popup?.close();
+            popup = null;
+        }
         root.querySelector('[data-action="update"]').disabled = busy;
-        root.querySelector('#wbu-status').textContent = active ? status : 'Open a chat to enable its codex.';
+        root.querySelector('#wbu-status').textContent = active ? status : 'Open a chat to use the codex.';
         root.querySelector('#wbu-hud-controls').hidden = !options.hud;
         hud.render(options, world, status, busy, lastTracked);
         renderBar(world, status, busy, open, () => tracker.update());
@@ -84,6 +93,11 @@ async function init() {
     document.getElementById('extensions_settings').insertAdjacentHTML('beforeend', await response.text());
     root = document.getElementById('wbu-settings');
     preferences.bind(root);
+    root.querySelector('#wbu-keep-enabled').addEventListener('change', event => {
+        extension_settings[KEY] = { ...extension_settings[KEY], keepEnabled: event.target.checked };
+        saveSettingsDebounced();
+        tracker.reset();
+    });
     for (const input of root.querySelectorAll('[data-setting]')) {
         input.addEventListener('change', () => change({
             [input.dataset.setting]: input.type === 'checkbox' ? input.checked : Number(input.value),

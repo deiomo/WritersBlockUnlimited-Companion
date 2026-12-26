@@ -6,10 +6,18 @@
     <div class="inline-drawer-content">
         <div class="wbu-menu">
             <label class="wbu-check">
-                <input type="checkbox" data-setting="enabled" aria-describedby="wbu-enable-help">
+                <input type="checkbox" id="wbu-keep-enabled" aria-describedby="wbu-enable-help">
+                <strong>Keep codex on across chats</strong>
+            </label>
+            <small id="wbu-enable-help">Stay on when switching characters or chats. Each story keeps its own notes and lorebooks. Turn off to use individual chat settings.</small>
+            <label class="wbu-check" id="wbu-local-enable">
+                <input type="checkbox" data-setting="enabled">
                 <strong>Enable the codex for this chat</strong>
             </label>
-            <small id="wbu-enable-help">Keep a searchable record of characters and places as you write. Each update uses a separate AI request.</small>
+            <label class="wbu-check" id="wbu-local-pause" hidden>
+                <input type="checkbox" data-setting="paused">
+                <strong>Pause the codex in this chat</strong>
+            </label>
             <small id="wbu-status" role="status"></small>
             <div id="wbu-controls" hidden>
                 <div class="wbu-actions">
@@ -24,6 +32,7 @@
                         <option value="0">Only when I click Update</option>
                     </select>
                 </label>
+                <small>Each update uses a separate AI request. Switching chats alone won’t run an update.</small>
                 <div class="wbu-setting">
                     <label class="wbu-check">
                         <input type="checkbox" data-setting="inject" aria-describedby="wbu-share-help">
@@ -86,7 +95,16 @@
                             </div>
                             <small id="wbu-book-use"></small>
                             <small id="wbu-book-status" role="status"></small>
+                            <div class="wbu-book-search">
+                                <input id="wbu-book-query" type="search" class="text_pole" placeholder="Search lorebooks by name" aria-label="Search lorebooks by name" aria-controls="wbu-books" autocomplete="off">
+                                <button type="button" class="menu_button" data-action="clear-search" aria-label="Clear lorebook search" hidden>Clear</button>
+                            </div>
+                            <div class="wbu-book-filters">
+                                <label class="wbu-check"><input type="checkbox" id="wbu-selected-only" aria-controls="wbu-books">Selected only</label>
+                                <small id="wbu-book-count" role="status"></small>
+                            </div>
                             <div id="wbu-books"></div>
+                            <small id="wbu-no-books" role="status"></small>
                         </div>
                         <small>Both tasks use relevant codex notes. The AI can read selected lorebooks (World Info) without changing them. More context can increase costs.</small>
                     </div>

@@ -1,13 +1,16 @@
-import { connectionFor, SOURCE_DEFAULTS } from './context.js';
+import { connectionFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
 
 const INHERIT = '__wbu_inherit__';
 const KEY = 'wbu_codex';
 
-// Keep permissions local to the user's settings. Imported chat metadata
-// cannot grant access to a local book or select a different connection.
-export function sourceKey(ctx) {
-    const avatar = ctx.characters?.[ctx.characterId]?.avatar;
-    return JSON.stringify([ctx.groupId ?? null, avatar ?? null, ctx.getCurrentChatId()]);
+// Search titles locally. Typing never reads entries or changes permissions.
+export function searchText(value) {
+    return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+}
+
+export function bookFilter(query, selectedOnly) {
+    const words = searchText(query).split(/\s+/);
+    return (title, checked) => (!selectedOnly || checked) && words.every(word => title.includes(word));
 }
 
 // Describe the same inputs that historyFor and loreFor pass to the model.
@@ -38,6 +41,8 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
     const getSources = () => ({ ...SOURCE_DEFAULTS, ...values().sources?.[sourceKey(getContext())] });
     let root;
     let bookRequest = 0;
+    let bookRows = [];
+    let search, selectedOnly, clearSearch;
 
     function saveSources(patch) {
         const ctx = getContext();
@@ -63,42 +68,76 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
         }
     }
 
+    function filterBooks() {
+        const matches = bookFilter(search.value, selectedOnly.checked);
+        const selected = getSources().books.length;
+        let visible = 0;
+        for (const { row, title, input } of bookRows) {
+            const show = matches(title, input.checked);
+            if (row.hidden !== !show) row.hidden = !show;
+            if (show) visible++;
+        }
+        clearSearch.hidden = !search.value;
+        root.querySelector('#wbu-book-count').textContent = visible + ' shown · ' + selected + ' selected';
+        root.querySelector('#wbu-no-books').textContent = visible || !bookRows.length ? ''
+            : selectedOnly.checked && !selected ? 'No books selected. Turn off Selected only to browse.'
+            : selectedOnly.checked ? 'No selected books match your search.' : 'No lorebooks match your search.';
+    }
+
+    function resetList() {
+        bookRows = [];
+        root.querySelector('#wbu-books').replaceChildren();
+        root.querySelector('#wbu-book-count').textContent = '';
+        root.querySelector('#wbu-no-books').textContent = '';
+    }
+
     async function refreshBooks() {
         const token = ++bookRequest;
         const list = root.querySelector('#wbu-books');
         const status = root.querySelector('#wbu-book-status');
         const chat = sourceKey(getContext());
-        list.replaceChildren();
+        resetList();
         status.textContent = 'Loading books…';
-        let available = [];
+        let available = new Set();
         let error = '';
         try {
-            available = (await listBooks()).filter(name => typeof name === 'string' && name);
+            available = new Set((await listBooks()).filter(name => typeof name === 'string' && name));
         } catch {
             error = 'Could not list World Info books. Refresh the list to retry.';
         }
         if (token !== bookRequest || sourceKey(getContext()) !== chat) return;
-        const selected = getSources().books;
+        function showStatus() {
+            const books = getSources().books;
+            status.textContent = error || (books.some(name => !available.has(name))
+                ? 'An unavailable book is selected. Uncheck it or refresh the list.'
+                : !available.size ? 'No World Info books found.' : books.length ? '' : 'Select at least one book.');
+        }
+        const selected = new Set(getSources().books);
+        const fragment = document.createDocumentFragment();
         for (const name of new Set([...selected, ...available])) {
             const row = document.createElement('label');
             row.className = 'checkbox_label';
             const input = document.createElement('input');
             input.type = 'checkbox';
-            input.checked = selected.includes(name);
+            input.checked = selected.has(name);
             input.addEventListener('change', () => {
                 if (sourceKey(getContext()) !== chat || token !== bookRequest) return;
                 const books = new Set(getSources().books);
                 if (input.checked) books.add(name);
                 else books.delete(name);
                 saveSources({ books: [...books] });
-                status.textContent = books.size ? '' : 'Select at least one book.';
+                showStatus();
+                filterBooks();
             });
             const title = document.createElement('span');
-            title.textContent = name + (available.includes(name) ? '' : ' (unavailable)');
+            title.textContent = name + (available.has(name) ? '' : ' (unavailable)');
             row.append(input, title);
-            list.append(row);
+            bookRows.push({ row, input, title: searchText(name) });
+            fragment.append(row);
         }
-        status.textContent = error || (!available.length ? 'No World Info books found.' : selected.length ? '' : 'Select at least one book.');
+        list.append(fragment);
+        showStatus();
+        filterBooks();
     }
 
     function sync() {
@@ -119,6 +158,27 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
 
     function bind(container) {
         root = container;
+        search = root.querySelector('#wbu-book-query');
+        selectedOnly = root.querySelector('#wbu-selected-only');
+        clearSearch = root.querySelector('[data-action="clear-search"]');
+        function applyFilters() {
+            root.querySelector('#wbu-books').scrollTop = 0;
+            filterBooks();
+        }
+        search.addEventListener('input', applyFilters);
+        selectedOnly.addEventListener('change', applyFilters);
+        clearSearch.addEventListener('click', () => {
+            search.value = '';
+            applyFilters();
+            search.focus();
+        });
+        search.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && search.value) {
+                event.preventDefault();
+                event.stopPropagation();
+                clearSearch.click();
+            }
+        });
         fillProfiles();
         root.querySelector('#wbu-connections').addEventListener('toggle', fillProfiles);
         root.querySelector('.inline-drawer-toggle').addEventListener('click', fillProfiles);
@@ -158,7 +218,10 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
 
     function chatChanged() {
         bookRequest++;
-        root.querySelector('#wbu-books').replaceChildren();
+        search.value = '';
+        selectedOnly.checked = false;
+        clearSearch.hidden = true;
+        resetList();
         root.querySelector('#wbu-book-status').textContent = '';
         sync();
         loadIfOpen();

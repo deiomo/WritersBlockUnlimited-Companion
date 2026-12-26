@@ -4,6 +4,14 @@ export const SOURCE_DEFAULTS = {
     updateHistory: 6, draftHistory: 0, updateLore: 'off', draftLore: 'off', books: [],
 };
 
+// Keep permissions local to the user's settings. Imported chat metadata
+// cannot grant access to a local book or select a different connection.
+export function sourceKey(ctx) {
+    const avatar = ctx.characters?.[ctx.characterId]?.avatar;
+    const character = avatar ?? (ctx.characterId == null ? null : { id: ctx.characterId });
+    return JSON.stringify([ctx.groupId ?? null, character, ctx.getCurrentChatId()]);
+}
+
 export function connectionFor(task, settings, profiles) {
     const override = task === 'npcs' ? settings.characterProfile : task === 'locations' ? settings.locationProfile : undefined;
     const id = override ?? settings.profile ?? '';
