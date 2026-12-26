@@ -1,0 +1,107 @@
+# Writer's Block Unlimited Companion
+
+A SillyTavern extension for the Writer's Block Unlimited V5 preset. It keeps a searchable character and location codex in each chat. A separate model call reads recent prose, so the story model can keep writing in your selected WBU mode.
+
+## Install
+
+1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 24 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
+2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
+3. Open **Connection profiles** to choose models. Turn on **Enable codex for this chat**. Configure **Chat history & lorebooks** if needed. Use **Update now** to read the latest existing reply, or continue the story.
+
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.4.1 keeps your connection choices and HUD selections. The previous Plot Director sharing option is ignored, even in chats where it was enabled. The HUD starts off in new chats.
+
+No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
+
+## Floating HUD
+
+1. With the codex enabled, check **Floating HUD · trackers and writing assistants** and click **Configure HUD**.
+2. In **Setup**, choose a layout and any extra tools. For a director-led scene, try **Director’s Notes · Fancy** with **Plot Threads Tracker**. Pick **Standalone tools only** to build your own combination.
+3. Click **Update** to read the latest reply. Switch between **Trackers** and **Assistants**. Expand a suggestion and use **Copy** to put it in your next direction.
+
+Drag the title bar to move the HUD or focus the handle and use the arrow keys. Minimize it with **−**. The panel remembers its position across chats. **Reset position** in Extensions brings it back. Tool selections are saved separately in each chat.
+
+| WBU V5 setup | What it tracks |
+| --- | --- |
+| Director’s Notes · Fancy or Simple | Chapter, objective, location, date, time, weather, cast details and subtext |
+| Roleplay · Fancy or Simple | Day, objective, physical and internal state, attire, currency, ailments, hunger, thirst, location, date, time, weather, cast and world activity |
+| Roleplay · World | The roleplay fields except hunger and thirst |
+| Bare Essentials | Location, date, time, weather and cast |
+| Bare Essentials · Fancy | Bare Essentials plus chapter and objective |
+
+**Standalone trackers** include World Activity, Currency, Objective, Held Items, Inventory, Pregnancy, Subtext, Health and Pose Visuals. Shared fields are requested once. Health shows bars when the model supplies percentages. Pose Visuals draws up to six figures using ten predefined poses. World Activity can suggest background events even with A-Life off. When simulation is on, the model is asked to keep those possibilities consistent with the simulated world.
+
+**Writing assistants** include Plot Director, Brainstormer, Plot Threads Tracker, Trope Spotter and Chaos Suggester. Their output and Pose Visuals stay in the HUD. The companion never adds them to the story prompt, drafts or later updates. Plot Threads Tracker checks for unresolved threads in the available story excerpts and codex each time. To use a pitch, copy it into your own direction.
+
+**Share codex and tracker continuity notes** is on by default. Enabled trackers guide the next story reply. Health contributes the character’s condition and percentage, while its progress bar is purely visual. Subtext and internal state guide behavior without giving characters extra knowledge. World Activity supplies possible background events that remain unconfirmed until established in the story. Turn sharing off to use the companion for reference only. Open **Codex → Story context** to inspect the exact notes for the next reply.
+
+The HUD generates its own output during the codex update. It shares the update schedule, connection profile, history and lorebook settings. Additional tools can increase token costs. Turn off matching blocks in the WBU preset if you want to avoid duplicate output in the story.
+
+## Connections and reference material
+
+Under **Connection profiles · all chats**, choose a SillyTavern Connection Manager profile for each task. For example, use a smaller model for automatic updates and a creative writing model for character drafts. You can choose a third connection for locations. These choices leave the story connection unchanged.
+
+| Task | Default connection | Default chat history | Default lore access |
+| --- | --- | --- | --- |
+| Automatic and manual updates | Current story connection or your saved profile | Six messages including the newest reply | Off |
+| Character drafts | Same as codex updates | Off | Off |
+| Location drafts | Same as codex updates | Off | Off |
+
+**Current story connection** follows whichever connection you are currently using. **Same as codex updates** follows the update selector. If a selected profile becomes unavailable, choose a replacement in Extensions. The companion stops that request to avoid sending material to a different provider.
+
+Under **Chat history & lorebooks · this chat**, set history and lore access separately for updates and drafts. The two draft types share these source settings. All requests include relevant codex notes. The **Share codex and tracker continuity notes** switch independently controls what goes back to the story model.
+
+- **History** ranges from the latest story reply alone for updates, or off for drafts, up to 100 eligible messages. The most recent messages take priority within a 60,000-character budget, with up to 5,000 characters per message. Drafts also include your brief.
+- **Matching entries** includes constant entries and entries whose literal World Info keys match the selected messages or writing brief. It respects explicit case, whole-word and secondary-key conditions. This is a local lookup, with no regex execution, probability rolls or recursive activation.
+- **Enabled entries** also allows entries without matching keywords. Matches come first, followed by constants and other enabled entries. Within each group, higher ordering values come first.
+- **World Info books** appears when either lore option is on. Check one or more books for this chat. Both tasks draw from the same selection when enabled. Choose **Refresh list** after creating or renaming a book. Disabled entries are skipped. Up to 24 entries can contribute up to 3,000 characters each, capped at 12,000 characters of lore text per request.
+
+Only select material you want the chosen provider to receive. The selected books can include inactive World Info books and entries containing spoilers. Longer requests can increase costs or exceed your model's context window. References are read at request time. The companion never writes to the books. The model can incorporate facts from them into its generated profiles.
+
+## Writer’s Workbench profiles
+
+The companion uses the [Writer’s Workbench](https://github.com/deiomo/Writers-Workbench) **Side character** form for every cast member, including major characters. The **Location** form covers places from a room to a world. The companion works independently. It does not sync or modify a Workbench project.
+
+- **Characters** have identity, current status, look, body language, story function, cast connections, personality tags, behavior triggers, knowledge, mistaken beliefs, wants, quirks, voice, example dialogue and notes. Aliases and full names help retrieve the right profile.
+- **Locations** have type, scale, parent and contained places, trigger words, senses, access, traffic, actions, objects, people, rules and dangers, layout, changes over time and notes. Enter a layout as prose and location links as names. Custom trigger words replace name matching for mentions. The current location still loads by name.
+- **Edit** uses one line per list item, up to eight entries. Separate aliases and trigger words with commas. Empty sections are hidden in the reading view.
+- **Copy profile** copies the full tagged text for pasting into a lorebook or prompt. Workbench trigger words are matching metadata and stay outside the text. The story model gets shorter profiles with a size limit per character or location.
+- **Upgrading from 0.1** works by replacing the old extension files and reloading. Older chat entries and director edits are translated as they are read. Details without a direct equivalent, such as backstory, appear under Notes.
+
+## Direct a scene
+
+- **Update** reads the latest story reply and recent context. After the first eligible reply, choose every reply, every two or three replies, or manual updates. A new chat starts with the codex off.
+- **Codex** above the chat box opens Characters and Locations. Search by name or detail. The tracker records established details such as voice, relationships, appearance, personality, layout, atmosphere and landmarks. It includes the protagonist and treats the director's input as directions.
+- **+ New** lets you write an entry yourself or give the model a brief. Try “A ferry operator who remembers everyone by their shoes.” Choose **Draft from brief**, review the fields and **Save entry**. Drafts may invent details and stay out of the story until saved.
+- **Edit** gives your changed fields priority across the chat, including swipes. Clear an edited field to return it to the tracker. **Undo edits** removes your saved version, including a manually created entry if it has no automatic record.
+- **Pin major** gives a character more space when present or mentioned. **Pin minor** keeps notes brief. **Unpin** restores automatic ranking based on recurrence, model labels and any enabled A-Life threads.
+- **Story context** shows the current continuity notes for the next normal reply. Characters and locations present or mentioned recently receive details. Other entries may appear by name. Disable **Share codex and tracker continuity notes** to keep the codex for your own reference.
+
+## Optional world systems
+
+All three switches start off and operate independently in the current chat.
+
+| Switch | What it adds |
+| --- | --- |
+| A-Life | Possible off-screen developments, activities, goals, relationships and faction changes |
+| Nemesis | Rivalries, remembered setbacks, adaptations and possible next moves |
+| News | Reports marked as facts or rumours |
+
+When A-Life or Nemesis is enabled, the tracker also gets short summaries of up to six off-screen characters and four other places. It can use a rival’s goals, beliefs and past setbacks together with a location’s exits, rules and occupants. With both enabled, it is instructed to keep one consistent plan and whereabouts for each rival.
+
+**Possible developments** on each profile holds optional suggestions. **Related world notes** shows matching A-Life threads and news reports by name or alias. Copied profiles exclude both sections. A resolved lead can be retired without changing the character’s established status.
+
+The model develops these during codex updates. Simulated possibilities are labelled separately in story context. No combat engine, encounter rolls or forced events run. Switching a system off filters its fields from new updates, the interface and prompts. Existing saved updates stay in the chat. Running an update again on the same reply replaces that reply's record.
+
+## Model calls and storage
+
+Profile preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Renaming a chat can reset its source selection. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
+
+Automatic updates are stored in `message.extra.wbu_codex` and the current swipe. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual edits, pins and switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
+
+If an update fails, check the status above the chat box, verify your connection supports JSON replies and try **Update** again. A missing profile must be reselected.
+
+## Development
+
+Run `npm test` with Node.js 22 or newer. The extension uses native ES modules and has no npm dependencies.
+
+The tracker, replay cache, name matching, ranking and codex interface draw on [VOHAD Companion](https://github.com/deiomo/VOHADCompanion) and [Momentum Companion](https://github.com/deiomo/MomentumCompanion) by deiomo. See [Writer's Block Unlimited](https://github.com/deiomo/Writer-s-Block-Unlimited) for the preset.

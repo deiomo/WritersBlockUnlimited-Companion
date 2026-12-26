@@ -1,0 +1,617 @@
+// Adapted from VOHAD and Momentum Companion world trackers.
+import { nameKey, hashString, isSystemMessage } from './text.js';
+import { LISTS, SCALES, SIMULATION, profileFields, profileNames } from './profiles.js';
+import { cleanHud } from './hudData.js';
+import { replayMessages } from './replay.js';
+
+export const SCENE_FIELDS = ['chapter', 'region', 'location', 'date', 'time', 'weather', 'npcs'];
+const SCENE_LISTS = ['npcs'];
+export const ALIFE_FIELDS = ['online', 'offline', 'goals', 'relations', 'factions', 'developments'];
+export const NPC_FIELDS = [...profileFields('npcs'), ...SIMULATION];
+export const LOCATION_FIELDS = [...profileFields('locations'), ...SIMULATION];
+export const NEWS_FIELDS = ['name', 'date', 'type', 'origin', 'involved', 'event', 'effect', 'backstory'];
+
+const MAX_ENTRIES = { npcs: 300, locations: 200, news: 150 };
+const FIELD_LENGTH = 600;
+const LIST_LENGTH = 8;
+
+const norm = nameKey;
+
+function cleanText(value, max = FIELD_LENGTH) {
+    if (value === null || value === undefined || typeof value === 'boolean') return '';
+    if (typeof value === 'number' && !Number.isFinite(value)) return '';
+    if (Array.isArray(value)) return cleanText(value.map((item) => cleanText(item, max)).filter(Boolean).join('; '), max);
+    if (typeof value === 'object') return cleanText(value.name ?? value.text ?? '', max);
+    return String(value).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+const EMPTY = /^(none|n\/a|na|nothing|-|—|null|unknown|blank|empty)$/i;
+
+function cleanList(value, commas = false) {
+    const items = Array.isArray(value) ? value
+        : value && typeof value === 'object' ? [value]
+            : String(value ?? '').split(commas ? /\r?\n|[;,]\s*/ : /\r?\n|;\s*/);
+    return items.map((item) => cleanText(cleanText(item, 200).replace(/^\s*[-*•]\s*/, ''), 200))
+        .filter((item) => item && !EMPTY.test(item))
+        .slice(0, LIST_LENGTH);
+}
+
+/** Field names as AIs write them, e.g. "A-Life", "color", "NPCs present". */
+function fieldKey(raw) {
+    const key = norm(raw);
+    const aliases = {
+        alifestatus: 'alife', npcspresent: 'npcs', presentnpcs: 'npcs', npc: 'npcs',
+        place: 'location', cast: 'npcs', characters: 'npcs', appearance: 'look',
+        nick: 'nickname', title: 'name', kind: 'type', development: 'developments', faction: 'factions',
+        relation: 'relations', goal: 'goals',
+    };
+    return Object.hasOwn(aliases, key) ? aliases[key] : key;
+}
+
+/** "major" or "minor" from what an AI or a chat file says, else ''. */
+export function cleanTier(value) {
+    const text = String(value ?? '').trim().toLowerCase();
+    if (/^(major|main|important|recurring|key)/.test(text)) return 'major';
+    if (/^(minor|side|background|passing|one[- ]?off)/.test(text)) return 'minor';
+    return '';
+}
+
+export function createWorld() {
+    return { scene: null, alife: null, npcs: [], locations: [], news: [] };
+}
+
+// Translate 0.1 records on read. Replaying never rewrites a saved message.
+const legacyFields = {
+    nickname: 'aliases', physiology: 'look', sociology: 'role', traits: 'tags',
+    voice: 'tone', relationships: 'connection', atmosphere: 'vibe', region: 'partOf', landmarks: 'objects',
+};
+const fieldNames = new Map([...NPC_FIELDS, ...LOCATION_FIELDS, ...NEWS_FIELDS].map(key => [norm(key), key]));
+const oldNotes = new Set(['psychology', 'irrationality', 'strengths', 'weaknesses', 'backstory']);
+
+export function normalizeProfile(kind, raw) {
+    return cleanEntity(raw, kind === 'npcs' ? NPC_FIELDS : LOCATION_FIELDS);
+}
+
+function cleanEntity(raw, fields, replay = false) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const entity = {};
+    const notes = [];
+    const data = { ...raw.fields, ...raw.lists, ...raw };
+    for (const [rawKey, value] of Object.entries(data)) {
+        const normalized = fieldKey(rawKey);
+        if (fields !== NEWS_FIELDS && oldNotes.has(normalized)) {
+            const text = cleanText(value);
+            if (text && !EMPTY.test(text)) {
+                // Old chats can update each of these fields on separate turns.
+                if (replay) entity[normalized] = text;
+                else notes.push(normalized + ': ' + text);
+            }
+            continue;
+        }
+        let key = fieldNames.get(normalized) || legacyFields[normalized];
+        if (fields === LOCATION_FIELDS && key === 'aliases') key = 'keys';
+        if (!fields.includes(key)) continue;
+        if (LISTS.has(key)) {
+            const list = Array.isArray(value) ? value : String(value ?? '').split(/\r?\n/);
+            const items = list.map(item => cleanText(item).replace(/^[-*•]\s+/, ''))
+                .filter(item => item && !EMPTY.test(item)).slice(0, LIST_LENGTH);
+            if (items.length) entity[key] = items;
+        } else if (key === 'aliases' || key === 'keys') {
+            const words = cleanList(value, true);
+            if (words.length) entity[key] = words.join(', ');
+        } else if (SIMULATION.includes(key) && value === null) {
+            entity[key] = null; // Explicitly resolved, unlike an omitted field.
+        } else if (key === 'scale') {
+            const scale = cleanText(value).toLowerCase();
+            if (SCALES.includes(scale)) entity.scale = scale;
+        } else {
+            const text = cleanText(value, key === 'name' ? 60 : key === 'notes' ? 4000 : FIELD_LENGTH);
+            if (text && !EMPTY.test(text)) entity[key] = text;
+        }
+    }
+    if (notes.length) entity.notes = [entity.notes, ...notes].filter(Boolean).join(' · ');
+    if (fields === NPC_FIELDS) {
+        // The tracker AI's word on how much the NPC matters (see rankNpcs).
+        const word = Object.entries(raw).find(([key]) => ['tier', 'importance', 'rank'].includes(norm(key)))?.[1];
+        const tier = cleanTier(word);
+        if (tier) entity.tier = tier;
+    }
+    return norm(entity.name) ? entity : null;
+}
+
+export function cleanScene(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const scene = {};
+    for (const [rawKey, value] of Object.entries(raw)) {
+        const key = fieldKey(rawKey);
+        if (!SCENE_FIELDS.includes(key)) continue;
+        if (SCENE_LISTS.includes(key)) {
+            scene[key] = cleanList(value, key === 'npcs');
+        } else {
+            const text = cleanText(value, 120);
+            if (text && !EMPTY.test(text)) scene[key] = text;
+        }
+    }
+    return Object.keys(scene).length ? scene : null;
+}
+
+function cleanAlife(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const alife = {};
+    for (const [rawKey, value] of Object.entries(raw)) {
+        const key = fieldKey(rawKey);
+        if (ALIFE_FIELDS.includes(key)) alife[key] = cleanList(value);
+    }
+    return Object.keys(alife).length ? alife : null;
+}
+
+function asArray(value) {
+    if (Array.isArray(value)) return value;
+    return value && typeof value === 'object' ? [value] : [];
+}
+
+/** Turns any AI-shaped update into the one shape the trackers use. */
+export function normalizeUpdate(raw, options = {}, replay = false) {
+    if (!raw || typeof raw !== 'object') return null;
+    const pick = (...keys) => raw[Object.keys(raw).find((k) => keys.includes(norm(k)))];
+    const update = {
+        scene: cleanScene(pick('scene')),
+        alife: options.alife ? cleanAlife(pick('alife', 'world', 'alifesheet')) : null,
+        npcs: asArray(pick('npcs', 'npc', 'characters', 'side', 'sidecharacters')).map((e) => cleanEntity(e, NPC_FIELDS, replay)).filter(Boolean),
+        locations: asArray(pick('locations', 'location', 'places')).map((e) => cleanEntity(e, LOCATION_FIELDS, replay)).filter(Boolean),
+        news: options.news ? asArray(pick('news', 'rumours', 'rumors')).map((e) => cleanEntity(e, NEWS_FIELDS)).filter(Boolean) : [],
+    };
+    for (const kind of ['npcs', 'locations']) {
+        update[kind] = update[kind].filter(entry => {
+            const hadSimulation = SIMULATION.some(key => Object.hasOwn(entry, key));
+            for (const key of SIMULATION) if (!options[key]) delete entry[key];
+            return !hadSimulation || Object.keys(entry).length > 1;
+        });
+    }
+    const hud = cleanHud(pick('hud'), options);
+    if (hud) update.hud = hud;
+    const empty = !hud && !update.scene && !update.alife && !update.npcs.length && !update.locations.length && !update.news.length;
+    return empty ? null : update;
+}
+
+// Titles that start many names: "Lady" alone must never stand for "Lady Lunchroom".
+export const NAME_TITLES = new Set(['the', 'a', 'an', 'old', 'big', 'little', 'young', 'lady', 'lord', 'sir', 'dame', 'mr', 'mrs', 'ms', 'miss', 'mister', 'madam', 'dr', 'doctor', 'professor', 'prof', 'king', 'queen', 'prince', 'princess', 'captain', 'general', 'officer', 'guard', 'saint', 'st', 'uncle', 'aunt', 'grandma', 'grandpa',
+    // Words that start sentences, so a name beginning with one is never matched on it alone.
+    'you', 'and', 'but', 'her', 'his', 'its', 'not', 'now', 'yes', 'why', 'how', 'who', 'all', 'one', 'two', 'our', 'new', 'red', 'mad', 'sad', 'shy']);
+
+/** "Jimble" for "Jimble Pebblesworth": the first word of a longer name, when it can stand alone. */
+export function shortName(name) {
+    const words = String(name ?? '').trim().split(/\s+/);
+    if (words.length < 2) return '';
+    const first = words[0].replace(/[^\p{L}\p{N}'-]/gu, '');
+    return first.length >= 3 && !NAME_TITLES.has(first.toLowerCase()) ? first : '';
+}
+
+const isOneWord = (name) => !/\s/.test(String(name ?? '').trim());
+
+// Name keys per entity, worked out again only when its name or nickname changes (replays are hot).
+const keyCache = new WeakMap();
+
+function entityKeys(entity) {
+    const cached = keyCache.get(entity);
+    if (cached && cached.name === entity.name && cached.aliases === entity.aliases && cached.fullName === entity.fullName) return cached;
+    const keys = { name: entity.name, aliases: entity.aliases, fullName: entity.fullName, full: norm(entity.name), other: profileNames(entity).slice(1).map(norm).filter(Boolean), short: norm(shortName(entity.name)) };
+    keyCache.set(entity, keys);
+    return keys;
+}
+
+function findEntity(list, entity) {
+    // The same name first, so a nickname that matches another entry never renames it into a duplicate.
+    const name = norm(entity.name);
+    const exact = name && list.find((item) => entityKeys(item).full === name);
+    if (exact) return exact;
+    const other = entityKeys(entity).other;
+    const matches = list.filter((item) => {
+        const keys = entityKeys(item);
+        return keys.other.includes(name) || other.includes(keys.full);
+    });
+    return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * The same NPC under a shorter or longer name: "Jimble" and "Jimble Pebblesworth". Only when
+ * exactly one NPC fits, so two Jimbles are never merged.
+ */
+function findByShortName(list, entity) {
+    if (isOneWord(entity.name)) {
+        const key = norm(entity.name);
+        const matches = list.filter((item) => entityKeys(item).short === key);
+        return matches.length === 1 ? { found: matches[0], keepName: true } : null;
+    }
+    const short = norm(shortName(entity.name));
+    if (!short) return null;
+    const matches = list.filter((item) => entityKeys(item).full === short && isOneWord(item.name));
+    const longer = list.filter((item) => entityKeys(item).short === short);
+    return matches.length === 1 && !longer.length ? { found: matches[0], keepName: false } : null;
+}
+
+/** Drops the oldest entries over `max`, but never a protected one (major NPCs). */
+function prune(list, max, protect) {
+    let over = list.length - max;
+    for (let i = 0; i < list.length && over > 0;) {
+        if (protect?.(list[i])) {
+            i++;
+            continue;
+        }
+        list.splice(i, 1);
+        over--;
+    }
+    // Everything left is protected: the oldest go after all.
+    if (list.length > max) list.splice(0, list.length - max);
+}
+
+function mergeEntities(list, entries, max, at, { shortNames = false, protect = null } = {}) {
+    for (const entry of entries) {
+        const found = findEntity(list, entry);
+        if (found) {
+            const aliases = [found.aliases, entry.aliases].filter(Boolean).flatMap(value => value.split(', '));
+            // A reply using only an alias must not replace the canonical name.
+            const name = entityKeys(found).other.includes(norm(entry.name)) ? found.name : entry.name;
+            Object.assign(found, entry, { name, updatedAt: at });
+            if (aliases.length) found.aliases = [...new Set(aliases)].slice(0, LIST_LENGTH).join(', ');
+            continue;
+        }
+        const alias = shortNames ? findByShortName(list, entry) : null;
+        if (alias) {
+            const { found: known, keepName } = alias;
+            const oldName = known.name;
+            const { name, ...rest } = entry;
+            Object.assign(known, rest, { updatedAt: at });
+            if (keepName) {
+                // "Jimble" arrived for "Jimble Pebblesworth": keep the full name.
+                known.aliases = [...new Set([name, ...(known.aliases?.split(', ') ?? [])])].join(', ');
+            } else {
+                // "Jimble Pebblesworth" arrived for "Jimble": take the full name.
+                known.name = name;
+                known.aliases = [...new Set([oldName, ...(known.aliases?.split(', ') ?? [])])].join(', ');
+            }
+            continue;
+        }
+        list.push({ ...entry, updatedAt: at });
+    }
+    if (list.length > max) prune(list, max, protect);
+}
+
+// ---------- NPC tiers: major (recurring, story-relevant) and minor (met in passing) ----------
+
+const MAJOR_SCENES = 3;
+const MAX_PENDING = 300;
+
+/** How many NPCs share each first word, so a shared one ("Jimble" for two Jimbles) is never a label. */
+function shortCounts(list) {
+    const counts = new Map();
+    for (const npc of list) {
+        const { short } = entityKeys(npc);
+        if (short) counts.set(short, (counts.get(short) ?? 0) + 1);
+    }
+    return counts;
+}
+
+/** The keys an NPC answers to: name, nickname and, when no other NPC shares it, the first word. */
+function npcLabels(npc, counts) {
+    const { full, other, short } = entityKeys(npc);
+    const labels = [full, ...other];
+    if (short && !labels.includes(short) && counts.get(short) === 1) labels.push(short);
+    return labels;
+}
+
+/** label → NPC for the whole list. Full names win over nicknames and first words. */
+function labelIndex(list) {
+    const counts = shortCounts(list);
+    const index = new Map();
+    for (const npc of list) {
+        const { full } = entityKeys(npc);
+        if (full && !index.has(full)) index.set(full, npc);
+    }
+    for (const npc of list) {
+        for (const label of npcLabels(npc, counts)) if (!index.has(label)) index.set(label, npc);
+    }
+    return { index, counts };
+}
+
+/** "Jimble & Bram — rivals now" → ["Jimble", "Bram"]: who an A-Life goal or relation is about. */
+export function alifeSubjects(entry) {
+    const head = String(entry ?? '').split(/\s+[—–-]\s+|:\s/)[0];
+    return head.split(/\s*(?:,|&|\/|\+|\band\b|\bwith\b|\bvs\.?)\s*/i).map((name) => name.trim()).filter((name) => name.length >= 2 && name.length <= 60);
+}
+
+/** Evidence kept while replaying, for names that have no NPC sheet yet. */
+function pendingFor(world) {
+    world.pending ??= new Map();
+    return world.pending;
+}
+
+function notePending(world, label, mark) {
+    const pending = pendingFor(world);
+    const entry = pending.get(label) ?? { seen: [], goals: false };
+    pending.delete(label);
+    if (mark.seen && !entry.seen.includes(mark.seen) && entry.seen.length < MAJOR_SCENES) entry.seen.push(mark.seen);
+    if (mark.goals) entry.goals = true;
+    pending.set(label, entry);
+    if (pending.size > MAX_PENDING) pending.delete(pending.keys().next().value);
+}
+
+function addSeen(npc, key) {
+    npc.seen ??= [];
+    if (!npc.seen.includes(key) && npc.seen.length < MAJOR_SCENES) npc.seen.push(key);
+}
+
+/** Records the evidence an update gives: scenes an NPC was in, A-Life threads, the AI's word. */
+function noteEvidence(world, update) {
+    const threads = [...(update.alife?.goals ?? []), ...(update.alife?.relations ?? [])];
+    if (!update.npcs?.length && !update.scene?.npcs?.length && !threads.length) return;
+    const { index, counts } = labelIndex(world.npcs);
+    for (const entry of update.npcs ?? []) {
+        const npc = profileNames(entry).map(name => index.get(norm(name))).find(Boolean);
+        if (!npc) continue;
+        // The AI's "major" sticks: a later "minor" never demotes the NPC.
+        if (entry.tier === 'major') npc.aiMajor = true;
+        const pending = world.pending;
+        if (!pending?.size) continue;
+        for (const label of npcLabels(npc, counts)) {
+            const found = pending.get(label);
+            if (!found) continue;
+            for (const key of found.seen) addSeen(npc, key);
+            if (found.goals) npc.goals = true;
+            pending.delete(label);
+        }
+    }
+    const scene = world.scene;
+    const where = scene?.location || scene?.region;
+    if (update.scene?.npcs?.length && (where || scene?.date || scene?.chapter)) {
+        const key = norm(`${where ?? ''}|${scene.date ?? ''}|${scene.chapter ?? ''}`);
+        for (const name of update.scene.npcs) {
+            const label = norm(name);
+            const npc = label && index.get(label);
+            if (npc) addSeen(npc, key);
+            else if (label) notePending(world, label, { seen: key });
+        }
+    }
+    for (const name of threads.flatMap(alifeSubjects)) {
+        const label = norm(name);
+        const npc = label && index.get(label);
+        if (npc) npc.goals = true;
+        else if (label) notePending(world, label, { goals: true });
+    }
+}
+
+// Pins and edits can predate the first use of a character's full name.
+export function overrideKey(entry, rows = {}) {
+    return profileNames(entry).map(norm).find(key => key && Object.hasOwn(rows, key));
+}
+
+function majorWhy(npc, { pins = {} } = {}) {
+    const pin = overrideKey(npc, pins);
+    if (pin) return pins[pin] === 'major' ? 'pinned' : '';
+    if ((npc.seen?.length ?? 0) >= MAJOR_SCENES) return 'recurring';
+    if (npc.goals) return 'story thread';
+    if (npc.aiMajor || npc.tier === 'major') return 'story AI';
+    return '';
+}
+
+/** Sets `major` and `majorWhy` on every NPC (mutates them). */
+export function rankNpcs(world, names = {}) {
+    for (const npc of world.npcs) {
+        const why = majorWhy(npc, names);
+        npc.major = Boolean(why);
+        npc.majorWhy = why;
+    }
+    return world;
+}
+
+/** Applies one update to the world (mutates it). Given fields replace old ones; NPCs, places and news merge by name. */
+export function applyUpdate(world, update, at = 0, names = null) {
+    if (!update) return world;
+    if (update.hud) world.hud = update.hud;
+    if (update.scene) world.scene = update.scene;
+    if (update.alife) world.alife = update.alife;
+    // At the cap, minor NPCs go first: a major one is never dropped for a newcomer.
+    const protect = (npc) => Boolean(majorWhy(npc, names ?? {}));
+    mergeEntities(world.npcs, update.npcs ?? [], MAX_ENTRIES.npcs, at, { shortNames: true, protect });
+    noteEvidence(world, update);
+    mergeEntities(world.locations, update.locations ?? [], MAX_ENTRIES.locations, at);
+    mergeEntities(world.news, update.news ?? [], MAX_ENTRIES.news, at);
+    return world;
+}
+
+// ---------- reading what AIs write ----------
+
+/**
+ * Reads one JSON object starting at `start`, repairing what models get wrong: raw line breaks
+ * inside strings, // comments, and replies cut off by the token limit (the unfinished part is
+ * dropped and the brackets are closed).
+ * @returns {{text: string, complete: boolean}[]} candidates to try, best first
+ */
+function scanJson(source, start) {
+    let out = '';
+    const stack = [];
+    const cuts = [];
+    let inString = false;
+    let escaped = false;
+    const closers = (list) => list.slice().reverse().join('');
+    for (let i = start; i < source.length; i++) {
+        const c = source[i];
+        if (inString) {
+            if (escaped) { out += c; escaped = false; continue; }
+            if (c === '\\') { out += c; escaped = true; continue; }
+            if (c === '"') { inString = false; out += c; continue; }
+            if (c === '\n') { out += '\\n'; continue; }
+            if (c === '\r') continue;
+            if (c === '\t') { out += '\\t'; continue; }
+            out += c;
+            continue;
+        }
+        if (c === '"' || c === '“' || c === '”') { inString = true; out += '"'; continue; }
+        if (c === '/' && source[i + 1] === '/') {
+            while (i < source.length && source[i] !== '\n') i++;
+            continue;
+        }
+        if (c === '{' || c === '[') { stack.push(c === '{' ? '}' : ']'); out += c; continue; }
+        if (c === '}' || c === ']') {
+            if (stack[stack.length - 1] !== c) return [];
+            stack.pop();
+            out += c;
+            if (!stack.length) return [{ text: out, complete: true }];
+            continue;
+        }
+        if (c === ',') cuts.push({ at: out.length, stack: stack.slice() });
+        out += c;
+    }
+    // Cut off: close everything as it stands, then try again from each earlier comma.
+    const candidates = [{ text: out + (inString ? '"' : '') + closers(stack), complete: false }];
+    for (let n = cuts.length - 1; n >= 0 && candidates.length < 40; n--) {
+        candidates.push({ text: out.slice(0, cuts[n].at) + closers(cuts[n].stack), complete: false });
+    }
+    return candidates;
+}
+
+function tryParse(text) {
+    const fixed = text.replace(/[‘’]/g, '\'').replace(/,\s*([}\]])/g, '$1');
+    for (const attempt of [text, fixed]) {
+        try {
+            const value = JSON.parse(attempt);
+            if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+        } catch { /* try the next form */ }
+    }
+    return null;
+}
+
+/**
+ * Pulls the tracker update out of an AI reply (thinking, code fences, chatter, broken or
+ * cut-off JSON allowed).
+ * @returns {{update: object|null, truncated: boolean, hadJson: boolean}}
+ */
+export function readTrackerReply(text, options) {
+    const body = String(text ?? '')
+        .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
+        .replace(/^[\s\S]*<\/think(?:ing)?>/i, '')
+        .replace(/<think(?:ing)?>[\s\S]*$/i, '')
+        .replace(/```(?:json)?/gi, '');
+    let hadJson = false;
+    let from = body.indexOf('{');
+    for (let tries = 0; from >= 0 && tries < 20; tries++) {
+        for (const candidate of scanJson(body, from)) {
+            hadJson = true;
+            const parsed = tryParse(candidate.text);
+            const update = parsed && normalizeUpdate(parsed, options);
+            if (candidate.complete && !update && Array.isArray(parsed?.npcs) && !parsed.npcs.length
+                && Array.isArray(parsed.locations) && !parsed.locations.length) {
+                return { update: createWorld(), truncated: false, hadJson };
+            }
+            if (update) return { update, truncated: !candidate.complete, hadJson };
+        }
+        from = body.indexOf('{', from + 1);
+    }
+    return { update: null, truncated: false, hadJson };
+}
+
+/** The saved tracker update of a message, if it still matches the message's text. */
+export function storedUpdate(message) {
+    const saved = message?.extra?.wbu_codex;
+    if (!saved || saved.hash !== hashString(message.mes ?? '')) return null;
+    return saved.update ?? null;
+}
+
+/** What to save on a message after a tracker call. */
+export function makeStored(message, update) {
+    return { hash: hashString(message?.mes ?? ''), update, at: Date.now() };
+}
+
+// Director edits are separate from the automatic timeline. Only edited fields win.
+export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, pins = {}, edits = {} } = {}) {
+    return replayMessages(chat, Math.min(end, chat.length - 1), {
+        cache,
+        settings: { options, pins, edits },
+        metadata: (message) => JSON.stringify(message?.extra?.wbu_codex),
+        create: () => ({ world: createWorld(), repliesSince: 0, lastTracked: -1 }),
+        apply(result, message, index) {
+            if (!message || message.is_user || isSystemMessage(message) || isAside(chat, index)) return;
+            const update = storedUpdate(message);
+            if (update) {
+                // A HUD describes one reply. Never show an older pitch as the latest.
+                delete result.world.hud;
+                applyUpdate(result.world, normalizeUpdate(update, options, true), index, { pins });
+                result.lastTracked = index;
+                result.repliesSince = 0;
+            } else if (storyText(message.mes)) {
+                result.repliesSince++;
+            }
+        },
+        finish(result) {
+            const { world } = result;
+            delete world.pending;
+            for (const kind of ['npcs', 'locations']) {
+                for (const item of world[kind]) {
+                    const notes = [];
+                    for (const key of oldNotes) {
+                        if (!item[key]) continue;
+                        notes.push(key + ': ' + item[key]);
+                        delete item[key];
+                    }
+                    if (notes.length) item.notes = [item.notes, ...notes].filter(Boolean).join(' · ');
+                }
+                const overrides = Object.values(edits[kind] ?? {});
+                for (const edit of overrides) {
+                    const entry = normalizeUpdate({ [kind]: [edit] }, options)?.[kind][0];
+                    if (!entry) continue;
+                    const found = findEntity(world[kind], entry);
+                    if (found) {
+                        delete entry.name;
+                        Object.assign(found, entry);
+                    } else {
+                        world[kind].push(entry);
+                    }
+                }
+            }
+            rankNpcs(world, { pins });
+            return result;
+        },
+    });
+}
+
+function isAside(chat, index) {
+    let i = index;
+    if (!chat[i]?.is_user) i--;
+    while (i >= 0 && isSystemMessage(chat[i])) i--;
+    return chat[i]?.is_user && /^\s*(?:\[ooc\]|[[(]?ooc\s*:)/i.test(chat[i].mes);
+}
+
+/** Keep WBU Director's Notes as scene evidence. Exclude plans, speculative
+ * writing assistants, background activity, reasoning and end-of-turn choices. */
+export function storyText(text, isUser = false) {
+    const body = String(text ?? '')
+        .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+        .replace(/\[PLAN\][\s\S]*?(?:\[\/PLAN\]|$)/gi, '')
+        .replace(/<(think(?:ing)?|style|script|svg|svt|bst)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, '')
+        .replace(/<details\b[^>]*>([\s\S]*?)(?:<\/details>|$)/gi, (_, details) =>
+            /^\s*<summary>\s*Story Notes\s*<\/summary>/i.test(details) ? details.split(/\(SUBTEXT\)/i)[0] : '')
+        .replace(/<trk>([\s\S]*?)<\/trk>/gi, (_, notes) => {
+            const labels = { ch: 'Chapter', lc: 'Location', tm: 'Time', wx: 'Weather', cs: 'Cast' };
+            return [...notes.matchAll(/<(ch|lc|tm|wx|cs)>([\s\S]*?)<\/\1>/gi)]
+                .map(([, tag, value]) => '\n' + labels[tag.toLowerCase()] + ': ' + value).join('');
+        })
+        .replace(/<[^>]*>/g, '').trim();
+    if (isUser) return body;
+    // WBU CYOA outputs five numbered possibilities, sometimes without a heading.
+    return body.replace(/(?:^|\n)(?:(?:what will you do\?|choices:|options:)\s*\n)?\s*\**1[.)] [^\n]+\s+\**2[.)] [^\n]+\s+\**3[.)] [^\n]+\s+\**4[.)] [^\n]+\s+\**5[.)] [^\n]+$/i, '').trim();
+}
+
+export function trackerText(chat, i) {
+    const message = chat[i];
+    if (!message || isSystemMessage(message) || isAside(chat, i)) return '';
+    return storyText(message.mes, message.is_user).slice(-5000);
+}
+
+export function recentText(chat, end, count) {
+    const recent = [];
+    for (let i = end; i >= 0 && recent.length < count; i--) {
+        const text = trackerText(chat, i);
+        if (text) recent.unshift({ source: chat[i].is_user ? 'direction' : 'story', text });
+    }
+    return recent;
+}
