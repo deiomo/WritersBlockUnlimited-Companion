@@ -6,7 +6,7 @@ import { buildDraftRequest, buildTrackerRequest, buildWorldPrompt, budgetedPromp
 
 export const DEFAULTS = {
     mode: 'director', tokenBudget: 0,
-    hud: false, hudTheme: 'midnight', hudTools: [],
+    hudOnly: false, hud: false, hudTheme: 'midnight', hudTools: [],
     enabled: false, paused: false, frequency: 1, inject: true, alife: false, nemesis: false, news: false,
 };
 
@@ -14,6 +14,7 @@ export function chatSettings(context, keepEnabled = false) {
     const saved = context.chatMetadata?.wbu_codex ?? {};
     const options = { ...DEFAULTS, ...saved, ...hudPreferences(saved) };
     delete options.hudSetup;
+    options.hudOnly = saved.hudOnly === true;
     if (options.mode !== 'roleplay') options.mode = 'director';
     options.tokenBudget = Math.min(100000, Math.max(0, Math.floor(Number(options.tokenBudget) || 0)));
     // Resolve the global preference without changing the chat's own switch.
@@ -35,7 +36,8 @@ export async function request(context, messages, options, profile) {
         reply = await context.generateRaw({ prompt: messages, responseLength: maxTokens, trimNames: false });
     }
     const result = readTrackerReply(typeof reply === 'string' ? reply : reply?.content, options);
-    if (!result.update) throw new Error('The model returned no usable codex JSON. Check the connection or retry.');
+    if (!result.update) throw new Error(options.hudOnly ? 'No selected HUD fields returned. Retry Update.'
+        : 'The model returned no usable codex JSON. Check the connection or retry.');
     return result;
 }
 
@@ -108,7 +110,11 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
     async function saveDirector(patch, anchor) {
         if (batch) throw new Error('Stop catch-up before editing.');
         const ctx = getContext();
-        if (!getOptions(ctx).enabled) throw new Error('Open an enabled chat before saving.');
+        const options = getOptions(ctx);
+        if (!options.enabled) throw new Error('Open an enabled chat before saving.');
+        if (options.hudOnly && (patch.edits || patch.pins || patch.changes?.some(c => c.kind !== 'hud'))) {
+            throw new Error('Turn off HUD only before editing profiles.');
+        }
         const message = ctx.chat.at(-1);
         if (anchor && (sourceKey(ctx) !== anchor.chat || message !== anchor.message
             || message?.swipe_id !== anchor.swipe || message?.mes !== anchor.text)) {
@@ -207,7 +213,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
                 const result = await task(() => epoch === token);
                 if (epoch === token) status = result || '';
             } catch (error) {
-                if (epoch === token) status = 'Codex error · ' + error.message;
+                if (epoch === token) status = (getOptions(getContext()).hudOnly ? 'HUD' : 'Codex') + ' error · ' + error.message;
             } finally {
                 if (epoch === token) {
                     batch = null;
@@ -237,6 +243,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         const ctx = getContext();
         const chat = ctx.chat;
         const options = getOptions(ctx);
+        if (options.hudOnly && !hudKeys(options).length) return 'Choose tools in HUD → Setup first.';
         const message = chat[index];
         if (!message || message.is_user || !trackerText(chat, index)) {
             return 'No story reply to read yet.';
@@ -260,19 +267,23 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         const { update, truncated } = await request(ctx, messages, options, profile);
         if (!current() || !unchanged()) return;
         if (catchingUp && truncated) return 'Incomplete reply. Resume to retry this message.';
-        await saveRecord(getContext(), message, 'wbu_codex', makeStored(message, update));
+        const record = makeStored(message, update);
+        const key = options.hudOnly ? 'wbu_hud' : 'wbu_codex';
+        await saveRecord(getContext(), message, key, record);
         if (truncated) return 'Partial reply saved. Retry for a full update.';
         if (hudKeys(options).length && !update.hud) return 'Codex updated. The model omitted the HUD. Retry Update.';
         return 'Updated';
     }
 
     function timeline() {
-        const { chat } = getContext();
+        const ctx = getContext();
+        const { chat } = ctx;
+        const options = getOptions(ctx);
         const history = [], missing = [];
         for (let i = 0; i < chat.length; i++) {
             const message = chat[i];
             if (!message || message.is_user || !trackerText(chat, i)) continue;
-            if (storedUpdate(message)) history.push({ index: i, swipe: message.swipes?.length > 1 ? (message.swipe_id ?? 0) + 1 : 0 });
+            if (storedUpdate(message, options)) history.push({ index: i, swipe: message.swipes?.length > 1 ? (message.swipe_id ?? 0) + 1 : 0 });
             // SillyTavern's first assistant message is the greeting.
             else if (i > 0) missing.push(i);
         }
@@ -282,7 +293,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
     function historyAt(index) {
         const ctx = getContext();
         const options = getOptions(ctx);
-        if (!storedUpdate(ctx.chat[index])) return [];
+        if (!storedUpdate(ctx.chat[index], options)) return [];
         const before = replayWorld(ctx.chat, { end: index - 1, options, pins: options.pins, edits: options.edits });
         const after = replayWorld(ctx.chat, { end: index, options, pins: options.pins, edits: options.edits, skipDirectorAt: index });
         return differences(before.world, after.world, options);
@@ -308,7 +319,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
             for (const index of queue) {
                 if (job.stop) break;
                 if (!current() || !valid()) return 'Chat changed. Catch-up stopped.';
-                if (storedUpdate(ctx.chat[index])) continue;
+                if (storedUpdate(ctx.chat[index], getOptions(ctx))) continue;
                 status = 'Catch-up · ' + (job.done + 1) + '/' + job.total + ' · Message ' + (index + 1);
                 renderState();
                 const result = await track(index, () => current() && valid(), true);
@@ -343,7 +354,8 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
             const now = getContext();
             const options = getOptions(now);
             if (token !== epoch || sourceKey(now) !== chatId || !options.enabled || !options.frequency || now.chat[index] !== message
-                || index !== now.chat.length - 1 || storedUpdate(message) || !trackerText(now.chat, index)) return;
+                || (options.hudOnly && !hudKeys(options).length)
+                || index !== now.chat.length - 1 || storedUpdate(message, options) || !trackerText(now.chat, index)) return;
             const { lastTracked, repliesSince } = compute();
             if (lastTracked < 0 || repliesSince >= options.frequency) await update(index);
         }, 50);
@@ -372,7 +384,8 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         const token = epoch;
         const chatId = sourceKey(ctx);
         const options = getOptions(ctx);
-        if (!options.enabled) throw new Error('Enable the codex for this chat first.');
+        if (!options.enabled) throw new Error('Enable the companion for this chat first.');
+        if (options.hudOnly) throw new Error('Turn off HUD only before creating profiles.');
         const profile = getProfile(kind);
         const sources = getSources();
         const history = chat => historyFor(chat, chat.length - 1, sources.draftHistory, true, options.mode);

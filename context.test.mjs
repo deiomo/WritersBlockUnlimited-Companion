@@ -187,7 +187,7 @@ test('character defaults copy preferences and lore access once, never story stat
     const ui = connect();
     const setup = {
         enabled: true, mode: 'roleplay', frequency: 3, tokenBudget: 530, inject: false,
-        hud: true, hudTheme: 'aurora', hudTools: ['hunger', 'thirst', 'plot'], alife: true, news: true, nemesis: false,
+        hudOnly: true, hud: false, hudTheme: 'aurora', hudTools: ['hunger', 'thirst', 'plot'], alife: true, news: true, nemesis: false,
     };
     ctx.chatMetadata.wbu_codex = { ...setup, paused: true, changes: [{ name: 'Secret' }], edits: { npcs: {} }, pins: { ari: 'major' } };
     const sources = { books: ['Cast', 'Places'], updateHistory: 12, draftHistory: 3, updateLore: 'matched', draftLore: 'enabled' };

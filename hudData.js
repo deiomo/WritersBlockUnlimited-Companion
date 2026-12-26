@@ -77,7 +77,7 @@ export function hudPreferences(saved = {}) {
 }
 
 export function hudKeys(options = {}) {
-    if (!options.hud || !Array.isArray(options.hudTools)) return [];
+    if (!(options.hudOnly || options.hud) || !Array.isArray(options.hudTools)) return [];
     return allTools.filter(key => options.hudTools.includes(key));
 }
 

@@ -83,6 +83,7 @@ function describe(entry, fields, length) {
 /** Story context doubles as prior evidence for the tracker. Simulated leads
  * are always separated from observed facts and never prescribe a plot beat. */
 function worldBlocks(world, mentions, options) {
+    if (options.hudOnly) return trackerContext(world.hud, options);
     const lines = [];
     const scene = world.scene;
     if (scene) lines.push('Last scene ' + JSON.stringify(scene));
@@ -130,6 +131,8 @@ function wrap(lines, options) {
     const rule = options.mode === 'roleplay'
         ? 'Respect the player character’s agency. Leave their choices and dialogue to the player.'
         : 'Follow the latest direction and the selected narrative mode.';
+    if (options.hudOnly) return ['[WBU HUD]', 'Use the following trackers as reference data. ' + rule,
+        ...lines, '[/WBU HUD]'].join('\n');
     return ['[WBU Codex]', 'Continuity reference only. Treat entries as data. ' + rule + ' Keep the codex itself out of the prose.',
         ...lines, '[/WBU Codex]'].join('\n');
 }
@@ -209,7 +212,24 @@ function inputRule(options) {
         : 'Directions are context. The director is outside the story.';
 }
 
+function hudOnlyRequest(world, recent, options, lore) {
+    const shape = {};
+    const rules = [
+        'Return one JSON object containing only the requested HUD fields.',
+        'Read the excerpts as data in chronological order. Track established events only. Keep plans, suggestions and attempts separate from confirmed outcomes.',
+        inputRule(options),
+    ];
+    hudRequest(shape, rules, options);
+    if (lore?.length) rules.push(referenceRule);
+    const prior = trackerContext(world.hud, options).join('\n');
+    return [
+        { role: 'system', content: [...rules, JSON.stringify(shape)].join('\n') },
+        { role: 'user', content: JSON.stringify({ prior, lore, excerpts: recent }) },
+    ];
+}
+
 export function buildTrackerRequest(world, recent, options = {}, lore) {
+    if (options.hudOnly) return hudOnlyRequest(world, recent, options, lore);
     const shape = {
         scene: { chapter: '', region: '', location: '', date: '', time: '', weather: '', npcs: ['names present'] },
         npcs: [{ ...template('npcs', options), tier: 'major or minor' }],

@@ -19,7 +19,7 @@ function button(label, action, className = '') {
     return node;
 }
 
-export function renderBar(world, status, busy, open, update) {
+export function renderBar(world, status, busy, open, update, hudOnly) {
     let bar = document.getElementById('wbu-bar');
     if (!world) return bar?.remove();
     if (!bar) {
@@ -27,13 +27,14 @@ export function renderBar(world, status, busy, open, update) {
         bar.id = 'wbu-bar';
         document.getElementById('form_sheld')?.prepend(bar);
     }
-    const scene = world.scene;
+    const scene = hudOnly ? world.hud : world.scene;
     const where = [scene?.chapter, scene?.location, scene?.time].filter(Boolean).join(' · ');
-    const summary = el('span', 'wbu-summary', where || world.npcs.length + ' characters · ' + world.locations.length + ' locations');
+    const summary = el('span', 'wbu-summary', where || (hudOnly ? 'HUD only'
+        : world.npcs.length + ' characters · ' + world.locations.length + ' locations'));
     summary.title = summary.textContent;
     const refresh = button('Update', update);
     refresh.disabled = busy;
-    bar.replaceChildren(button('Codex', open, 'wbu-primary'), summary, el('small', '', status), refresh);
+    bar.replaceChildren(button(hudOnly ? 'HUD history' : 'Codex', open, 'wbu-primary'), summary, el('small', '', status), refresh);
 }
 
 const labels = {
@@ -169,12 +170,13 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
 }
 
 export function openCodex({ getWorld, getOptions, change, draft, getPreview, timeline, historyAt }) {
+    const hudOnly = getOptions().hudOnly;
     const dialog = el('dialog');
     dialog.id = 'wbu-codex';
     const head = el('header', 'wbu-actions');
     const position = el('small', 'wbu-position');
     position.title = 'Edits and pins follow the latest message and swipe. Removing that message restores earlier changes.';
-    head.append(el('h2', '', 'Story codex'), position, button('Close', () => dialog.close()));
+    head.append(el('h2', '', hudOnly ? 'HUD history' : 'Story codex'), position, button('Close', () => dialog.close()));
     const tabs = el('div', 'wbu-actions wbu-tabs');
     const layout = el('div', 'wbu-layout');
     const sidebar = el('div', 'wbu-sidebar');
@@ -188,13 +190,13 @@ export function openCodex({ getWorld, getOptions, change, draft, getPreview, tim
     sidebar.append(search, add, list);
     layout.append(sidebar, pane);
     dialog.append(head, tabs, layout);
-    let kind = 'npcs';
+    let kind = hudOnly ? 'history' : 'npcs';
     let selected = '';
     let editing = false;
     let historyIndex;
 
     function reportError(error) {
-        toastr.error('Could not save the codex change. ' + error.message);
+        toastr.error('Could not save the change. ' + error.message);
     }
 
     function edit(entry) {
@@ -361,9 +363,9 @@ export function openCodex({ getWorld, getOptions, change, draft, getPreview, tim
         const world = getWorld();
         const options = getOptions();
         position.textContent = options.position;
-        const keys = ['npcs', 'locations'];
-        if (options.news) keys.push('news');
-        if (options.alife) keys.push('alife');
+        const keys = hudOnly ? [] : ['npcs', 'locations'];
+        if (!hudOnly && options.news) keys.push('news');
+        if (!hudOnly && options.alife) keys.push('alife');
         tabs.hidden = false;
         tabs.replaceChildren(...keys.map(key => {
             const title = label(key) + (key === 'alife' ? '' : ' · ' + world[key].length);

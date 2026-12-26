@@ -36,8 +36,13 @@ function change(patch) {
     delete next.hudSetup;
     ctx.chatMetadata[KEY] = next;
     preferences.rememberChanges(patch);
+    if (Object.hasOwn(patch, 'hudOnly')) {
+        popup?.close();
+        popup = null;
+        preferences.chatChanged();
+    }
     const saving = ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat();
-    Promise.resolve(saving).catch(error => toastr.error('Could not save codex settings or edits. ' + error.message));
+    Promise.resolve(saving).catch(error => toastr.error('Could not save companion settings or edits. ' + error.message));
     // Appearance can change even while a codex update is in flight.
     if (Object.keys(patch).length === 1 && patch.hudTheme) hud.setTheme(patch.hudTheme);
     else tracker.reset();
@@ -87,16 +92,29 @@ const tracker = createTracker({
             popup?.close();
             popup = null;
         }
-        root.querySelector('[data-action="update"]').disabled = busy;
-        root.querySelector('#wbu-status').textContent = active ? status : 'Open a chat to use the codex.';
+        const only = options.hudOnly;
+        const needsTools = only && !options.hudTools.length;
+        root.querySelector('[data-action="open"]').textContent = only ? 'HUD history' : 'Open codex';
+        root.querySelector('[data-action="update"]').disabled = busy || needsTools;
+        root.querySelector('#wbu-hud-switch').hidden = only;
+        root.querySelector('#wbu-hud-help').hidden = only;
+        root.querySelector('#wbu-only-help').textContent = needsTools
+            ? 'Open HUD Setup and select tools to begin. No AI requests run until you choose a tool.'
+            : 'Use trackers, writing assistants and visuals without running the codex. Saved profiles and world systems stay paused.';
+        root.querySelector('#wbu-simulation').hidden = only;
+        root.querySelector('#wbu-share-help').textContent = only
+            ? 'Only selected trackers guide the story. Preview the notes in HUD history → Story context.'
+            : 'Send relevant codex notes and tracker details to the story AI. Preview them in Codex → Story context.';
+        root.querySelector('#wbu-status').textContent = active ? status : 'Open a chat to use the companion.';
         root.querySelector('#wbu-mode-help').textContent = options.mode === 'roleplay'
             ? 'Your messages count as character speech and actions. Use OOC: for an aside.'
-            : 'Your messages guide the scene. The codex records what happens in the story.';
+            : 'Your messages guide the scene. Updates follow what happens in the story.';
         root.querySelector('#wbu-budget').hidden = !options.inject;
-        updateBatchControls(options.enabled, busy, status, batch);
-        root.querySelector('#wbu-hud-controls').hidden = !options.hud;
+        updateBatchControls(options.enabled, busy || needsTools, status, batch);
+        if (needsTools) root.querySelector('#wbu-missing').textContent = 'Select HUD tools before catching up.';
+        root.querySelector('#wbu-hud-controls').hidden = !(options.hud || only);
         hud.render(options, world, status, busy, lastTracked);
-        renderBar(world, status, busy, open, () => tracker.update());
+        renderBar(world, status, busy || needsTools, open, () => tracker.update(), only);
         popup?.refresh();
     },
 });

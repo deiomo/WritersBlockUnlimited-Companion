@@ -6,7 +6,7 @@ const KEY = 'wbu_codex';
 
 // Only explicit preferences cross the chat boundary. Never copy a chat's
 // director edits, pins, timeline records, pause flag or arbitrary metadata.
-const chatFields = ['enabled', 'mode', 'frequency', 'inject', 'tokenBudget', 'hud', 'hudTheme', 'hudTools', 'alife', 'nemesis', 'news'];
+const chatFields = ['enabled', 'mode', 'frequency', 'inject', 'tokenBudget', 'hudOnly', 'hud', 'hudTheme', 'hudTools', 'alife', 'nemesis', 'news'];
 const sourceFields = Object.keys(SOURCE_DEFAULTS);
 const loreFields = ['books', 'updateLore', 'draftLore'];
 const pick = (obj, keys) => structuredClone(Object.fromEntries(keys.map(key => [key, obj[key]])));
@@ -123,6 +123,7 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
         const id = sourceKey(ctx);
         if (Object.hasOwn(metadata, KEY) || Object.hasOwn(values().sources ?? {}, id)) return false;
         const copy = pick(saved.chat, chatFields);
+        copy.hudOnly = saved.chat.hudOnly === true;
         const sources = pick(saved.sources, sourceFields);
         metadata[KEY] = copy;
         settings[KEY] = { ...values(), sources: { ...values().sources, [id]: sources } };
@@ -151,7 +152,7 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
         root.querySelector('#wbu-card-name').textContent = ctx.characters[ctx.characterId].name || 'this character';
         root.querySelector('#wbu-remember').checked = Boolean(saved);
         const differs = (fields, defaults, current) => fields.some(k => JSON.stringify(defaults[k]) !== JSON.stringify(current[k]));
-        const different = saved && (differs(chatFields, saved.chat, chatSettings(ctx))
+        const different = saved && (differs(chatFields, { hudOnly: false, ...saved.chat }, chatSettings(ctx))
             || differs(sourceFields, saved.sources, getSources()));
         root.querySelector('[data-action="replace-defaults"]').hidden = !different;
         const count = saved?.sources.books.length;
@@ -262,7 +263,13 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
         syncCharacter();
         const sources = getSources();
         for (const input of root.querySelectorAll('[data-source]')) input.value = sources[input.dataset.source];
-        const help = sourceHelp(sources);
+        const hudOnly = getContext().chatMetadata?.[KEY]?.hudOnly === true;
+        const help = sourceHelp(hudOnly ? { ...sources, draftLore: 'off' } : sources);
+        if (hudOnly && help.readers) help.readers = 'HUD updates use these books.';
+        root.querySelector('[aria-labelledby="wbu-draft-title"]').hidden = hudOnly;
+        root.querySelector('#wbu-update-title').textContent = hudOnly ? 'Updating the HUD' : 'Updating the codex & HUD';
+        root.querySelector('#wbu-update-connection').textContent = hudOnly ? 'Update the HUD' : 'Update the codex & HUD';
+        for (const select of root.querySelectorAll('[data-profile]:not(#wbu-profile)')) select.closest('label').hidden = hudOnly;
         root.querySelector('#wbu-context-caption').textContent = help.caption;
         root.querySelector('#wbu-update-lore').textContent = help.updates;
         root.querySelector('#wbu-draft-lore').textContent = help.drafts;

@@ -6,11 +6,21 @@ A SillyTavern extension for keeping characters, places and trackers consistent a
 
 1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 26 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
-3. Check **Keep codex on across chats** to enable it everywhere, or **Enable the codex for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
+3. Check **Keep companion on across chats** to enable it everywhere, or **Enable the companion for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.8.1 adds optional settings for new chats with the same character. Each character starts with this option off. Your existing chats retain their settings.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.8.2 adds **HUD only** and includes v0.8.1’s per-character defaults. Both are opt-in. Existing chats retain their settings.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
+
+## Use trackers without the codex
+
+1. Enable the companion and check **HUD only** in its extension menu. The floating HUD opens automatically.
+2. In **Setup**, select trackers, writing assistants or Pose Visuals. With no tools selected, the companion makes no update requests. **Update** reads the latest reply. Automatic updates and catch-up use the same schedule, connection profile, history limits and lorebook access as usual.
+3. Leave **Use saved details in story replies** on to share selected tracker details. Assistant ideas and Pose Visuals stay out of story prompts and later updates. **HUD history → Story context** previews what the companion sends. Use **History** to review or revert individual changes.
+
+HUD only asks the AI for the selected HUD fields. It skips character and location profiles, codex scene notes, A-Life, Nemesis and News. The World Activity tracker can still suggest background events if selected. Existing profiles, edits, pins and simulation records remain saved. Turn off **HUD only** to resume the codex and restore your previous HUD visibility setting. Catch-up in full mode can fill missing codex records from the time you used HUD only.
+
+Check **Reuse settings for new chats with [character name]** to remember this choice along with your HUD theme, tools and selected lorebooks.
 
 ## Choose how you play
 
@@ -69,10 +79,10 @@ The option uses the character card’s avatar filename, so two cards can have th
 
 ## Switching characters and chats
 
-Check **Keep codex on across chats** once. It stays on for existing and new chats, including group chats, and survives a reload. Switching chats restores the current story’s notes without requesting an AI update. By default the next eligible story reply triggers an update, which can cost money. Set **When to update** separately for each chat.
+Check **Keep companion on across chats** once. It stays on for existing and new chats, including group chats, and survives a reload. Switching chats restores the current story’s notes without requesting an AI update. By default the next eligible story reply triggers an update, which can cost money. Set **When to update** separately for each chat.
 
-- **Pause the codex in this chat** stops updates and sharing, hides the HUD and keeps the saved codex. Uncheck it to resume. The pause applies only while cross-chat activation is on.
-- Turn **Keep codex on across chats** off to restore each chat’s own enable switch. Previously enabled chats stay enabled.
+- **Pause the companion in this chat** stops updates and sharing, hides the HUD and keeps the saved codex. Uncheck it to resume. The pause applies only while cross-chat activation is on.
+- Turn **Keep companion on across chats** off to restore each chat’s own enable switch. Previously enabled chats stay enabled.
 - Each chat keeps its own profiles, pins, edits, HUD tools, world systems, history limits and lorebook selection. Your saved AI connection choices and HUD position still apply across chats.
 
 ## Finding lorebooks
@@ -100,7 +110,7 @@ Both tasks use relevant codex notes. **Use saved details in story replies** cont
 
 ## Floating HUD
 
-1. With the codex enabled, check **Show the floating HUD** and click **Configure HUD**.
+1. Enable **HUD only** or check **Show the floating HUD** alongside the codex. Click **Configure HUD**.
 2. Open **Setup → Themes** to change the look of the panel. The change is immediate, even during an update. It keeps your selections and uses no AI request.
 3. Check the individual trackers and assistants you want. A new HUD starts with Midnight and no tools checked. For a director-led scene, try Chapter, Objective, Location, Characters in scene and Subtext. For survival, add Hunger or Thirst independently.
 4. Click **Update** to read the latest reply. Switch between **Trackers** and **Assistants**. Expand a suggestion and use **Copy** to put it in your next direction.
@@ -129,7 +139,7 @@ The codex continues to record scene details for character and location continuit
 
 **Use saved details in story replies** is on by default. Enabled trackers guide the next story reply. Health contributes the character’s condition and percentage, while its progress bar is purely visual. Subtext and internal state guide behavior without giving characters extra knowledge. World Activity supplies possible background events that remain unconfirmed until established in the story. Turn sharing off to use the companion for reference only. Open **Codex → Story context** to inspect the exact notes for the next reply.
 
-The HUD generates its own output during the codex update. It shares the update schedule, connection profile, history and lorebook settings. Additional tools can increase token costs. Turn off matching blocks in the WBU preset if you want to avoid duplicate output in the story.
+With the codex active, one request updates the HUD and codex together. It shares the update schedule, connection profile, history and lorebook settings. Additional tools can increase token costs. Turn off matching blocks in the WBU preset if you want to avoid duplicate output in the story.
 
 ## Connections and reference material
 
@@ -164,7 +174,7 @@ The companion uses the [Writer’s Workbench](https://github.com/deiomo/Writers-
 
 ## Direct a scene
 
-- **Update** reads the latest story reply and recent context. After the first eligible reply, choose every reply, every two or three replies, or manual updates. New chats start with the codex off unless **Keep codex on across chats** is enabled.
+- **Update** reads the latest story reply and recent context. After the first eligible reply, choose every reply, every two or three replies, or manual updates. New chats start with the codex off unless **Keep companion on across chats** is enabled.
 - **Codex** above the chat box opens Characters and Locations. Search by name or detail. The tracker records established details such as voice, relationships, appearance, personality, layout, atmosphere and landmarks. It includes the protagonist and interprets user messages according to the selected mode.
 - **+ New** lets you write an entry yourself or give the model a brief. Try “A ferry operator who remembers everyone by their shoes.” Choose **Draft from brief**, review the fields and **Save entry**. Drafts may invent details and stay out of the story until saved.
 - **Edit** lets you lock individual values. **Undo edits** releases saved overrides, including a manually created entry if it has no other record. Earlier one-time corrections and merges remain on their own messages.
@@ -191,7 +201,7 @@ The model develops these during codex updates. Simulated possibilities are label
 
 Cross-chat activation, character defaults, AI connection preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Renaming a chat can reset its source selection. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
 
-Automatic updates are stored in `message.extra.wbu_codex` and the current swipe. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual changes are stored in `message.extra.wbu_director` and the active swipe. Starting entries and per-chat switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
+Full updates are stored in `message.extra.wbu_codex` and the current swipe. Standalone reports use `message.extra.wbu_hud` on the corresponding message and swipe. Refreshing the HUD alone leaves the codex record intact. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual changes are stored in `message.extra.wbu_director` and the active swipe. Starting entries and per-chat switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
 
 If an update fails, check the status above the chat box, verify your connection supports JSON replies and try **Update** again. A missing profile must be reselected.
 

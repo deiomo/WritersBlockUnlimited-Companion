@@ -6,6 +6,6 @@
     "js": "index.js",
     "css": "style.css",
     "author": "deiomo",
-    "version": "0.8.1",
+    "version": "0.8.2",
     "generate_interceptor": "wbuCodexInterceptor"
 }

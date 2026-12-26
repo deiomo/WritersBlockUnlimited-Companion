@@ -7,28 +7,35 @@
         <div class="wbu-menu">
             <label class="wbu-check">
                 <input type="checkbox" id="wbu-keep-enabled" aria-describedby="wbu-enable-help">
-                <strong>Keep codex on across chats</strong>
+                <strong>Keep companion on across chats</strong>
             </label>
-            <small id="wbu-enable-help">Enable the codex for all chats and characters. Each story keeps its own notes.</small>
+            <small id="wbu-enable-help">Enable the companion for all chats and characters. Each story keeps its own notes.</small>
             <label class="wbu-check" id="wbu-local-enable">
                 <input type="checkbox" data-setting="enabled">
-                <strong>Enable the codex for this chat</strong>
+                <strong>Enable the companion for this chat</strong>
             </label>
             <label class="wbu-check" id="wbu-local-pause" hidden>
                 <input type="checkbox" data-setting="paused">
-                <strong>Pause the codex in this chat</strong>
+                <strong>Pause the companion in this chat</strong>
             </label>
             <div class="wbu-setting" id="wbu-character-defaults" hidden>
                 <label class="wbu-check">
                     <input type="checkbox" id="wbu-remember" aria-describedby="wbu-remember-help">
                     <strong>Reuse settings for new chats with <span id="wbu-card-name"></span></strong>
                 </label>
-                <small id="wbu-remember-help">Remember selected lorebooks, access rules, HUD tools and chat settings. Each new story starts with a fresh codex.</small>
+                <small id="wbu-remember-help">Remember selected lorebooks, access rules, HUD tools and chat settings. Each story starts fresh.</small>
                 <small id="wbu-default-summary" role="status"></small>
                 <button type="button" class="menu_button" data-action="replace-defaults" hidden>Use this chat’s full setup instead</button>
             </div>
             <small id="wbu-status" role="status"></small>
             <div id="wbu-controls" hidden>
+                <div class="wbu-setting">
+                    <label class="wbu-check">
+                        <input type="checkbox" data-setting="hudOnly" aria-describedby="wbu-only-help">
+                        <strong>HUD only</strong>
+                    </label>
+                    <small id="wbu-only-help">Use trackers, writing assistants and visuals without running the codex. Saved profiles and world systems stay paused.</small>
+                </div>
                 <div class="wbu-actions">
                     <button type="button" data-action="open" class="menu_button">Open codex</button>
                     <button type="button" data-action="update" class="menu_button">Update now</button>
@@ -80,11 +87,11 @@
                         <label class="wbu-field">Story context budget (tokens)
                             <input class="text_pole" type="number" data-setting="tokenBudget" min="0" max="100000" step="1" inputmode="numeric">
                         </label>
-                        <small>0 keeps the full notes. A limit trims what the story AI receives. Your saved profiles stay intact.</small>
+                        <small>0 keeps the full notes. A limit trims what the story AI receives.</small>
                     </div>
                 </div>
                 <div class="wbu-setting">
-                    <label class="wbu-check">
+                    <label class="wbu-check" id="wbu-hud-switch">
                         <input type="checkbox" data-setting="hud" aria-describedby="wbu-hud-help">
                         <strong>Show the floating HUD</strong>
                     </label>
@@ -149,7 +156,7 @@
                             <div id="wbu-books"></div>
                             <small id="wbu-no-books" role="status"></small>
                         </div>
-                        <small>Both tasks use relevant codex notes. The AI can read selected lorebooks (World Info) without changing them. More context can increase costs.</small>
+                        <small>The AI can read selected lorebooks (World Info) without changing them. More context can increase costs.</small>
                     </div>
                 </details>
                 <details id="wbu-simulation">
@@ -181,7 +188,7 @@
                 </summary>
                 <div class="wbu-section">
                     <small>Your story keeps its current connection. Choose saved SillyTavern profiles below to use a different AI for companion tasks.</small>
-                    <label class="wbu-field">Update the codex &amp; HUD
+                    <label class="wbu-field"><span id="wbu-update-connection">Update the codex &amp; HUD</span>
                         <select class="text_pole" data-profile="profile" id="wbu-profile"></select>
                     </label>
                     <label class="wbu-field">Create a character

@@ -163,6 +163,10 @@ function asArray(value) {
 export function normalizeUpdate(raw, options = {}, replay = false) {
     if (!raw || typeof raw !== 'object') return null;
     const pick = (...keys) => raw[Object.keys(raw).find((k) => keys.includes(norm(k)))];
+    if (options.hudOnly) {
+        const hud = cleanHud(pick('hud'), options);
+        return hud ? { hud } : null;
+    }
     const update = {
         scene: cleanScene(pick('scene')),
         alife: options.alife ? cleanAlife(pick('alife', 'world', 'alifesheet')) : null,
@@ -508,7 +512,7 @@ export function readTrackerReply(text, options) {
             hadJson = true;
             const parsed = tryParse(candidate.text);
             const update = parsed && normalizeUpdate(parsed, options);
-            if (candidate.complete && !update && Array.isArray(parsed?.npcs) && !parsed.npcs.length
+            if (!options?.hudOnly && candidate.complete && !update && Array.isArray(parsed?.npcs) && !parsed.npcs.length
                 && Array.isArray(parsed.locations) && !parsed.locations.length) {
                 return { update: createWorld(), truncated: false, hadJson };
             }
@@ -530,7 +534,24 @@ export function activeRecord(message, key) {
     return live?.swipe == null || live.swipe === id ? live : undefined;
 }
 
-export function storedUpdate(message) {
+// Keep standalone reports separate. A manual HUD refresh on an existing
+// message must never overwrite its character, location or simulation record.
+function savedHud(message, options) {
+    const report = activeRecord(message, 'wbu_hud');
+    const full = activeRecord(message, 'wbu_codex');
+    if (!report && !full?.update?.hud) return undefined;
+    const hash = hashString(message.mes ?? '');
+    const regular = full?.hash === hash ? full.update?.hud : undefined;
+    const standalone = report?.hash === hash ? report.update?.hud : undefined;
+    const latest = standalone && (!regular || report.at >= (full.at ?? 0)) ? standalone : regular;
+    return cleanHud(latest, options);
+}
+
+export function storedUpdate(message, options = {}) {
+    if (options.hudOnly) {
+        const hud = savedHud(message, options);
+        return hud ? { hud } : null;
+    }
     const saved = activeRecord(message, 'wbu_codex');
     if (!saved || saved.hash !== hashString(message.mes ?? '')) return null;
     return saved.update ?? null;
@@ -567,6 +588,7 @@ function applyChanges(state, changes, options, index) {
     for (const change of changes) {
         if (!change) continue;
         const { kind, name, field, value, from, combined } = change;
+        if (options.hudOnly && kind !== 'hud') continue;
         const section = { scene: SCENE_FIELDS, alife: ALIFE_FIELDS, hud: null };
         if (Object.hasOwn(section, kind)) {
             if (kind !== 'hud' && !section[kind].includes(field)) continue;
@@ -654,13 +676,14 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
         cache,
         settings: { options, pins, edits },
         metadata: (message, index) => JSON.stringify([
+            index === skipStoredAt ? null : activeRecord(message, 'wbu_hud'),
             index === skipStoredAt ? null : activeRecord(message, 'wbu_codex'),
             index === skipDirectorAt ? null : activeRecord(message, 'wbu_director'),
         ]),
         create() {
             const state = {
                 world: createWorld(), repliesSince: 0, lastTracked: -1,
-                pins: { ...pins }, edits: structuredClone(edits),
+                pins: options.hudOnly ? {} : { ...pins }, edits: options.hudOnly ? {} : structuredClone(edits),
                 redirects: { npcs: new Map(), locations: new Map() },
             };
             applyChanges(state, options.changes, options, -1);
@@ -671,18 +694,28 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
             // A manual change can be saved on a direction, greeting or an
             // untracked turn. It must never count as an automatic update.
             const manual = index === skipDirectorAt ? null : activeRecord(message, 'wbu_director');
-            applyDirector(result, manual);
+            if (!options.hudOnly) applyDirector(result, manual);
             const eligible = !message.is_user && !isSystemMessage(message) && !isAside(chat, index);
-            const update = !eligible || index === skipStoredAt ? null : storedUpdate(message);
+            const include = eligible && index !== skipStoredAt;
+            const update = include && storedUpdate(message, options);
             if (update) {
-                delete result.world.hud;
-                const clean = normalizeUpdate(update, options, true);
-                redirect(clean, result.redirects);
-                applyUpdate(result.world, clean, index, { pins: result.pins });
+                if (options.hudOnly) result.world.hud = update.hud;
+                else {
+                    delete result.world.hud;
+                    const clean = normalizeUpdate(update, options, true);
+                    redirect(clean, result.redirects);
+                    applyUpdate(result.world, clean, index, { pins: result.pins });
+                }
                 result.lastTracked = index;
                 result.repliesSince = 0;
             } else if (eligible && storyText(message.mes)) {
                 result.repliesSince++;
+            }
+            // Full mode still sees the latest tracker state after switching
+            // back. A HUD-only observation cannot fulfil a missing codex update.
+            if (include && !options.hudOnly && options.hud && activeRecord(message, 'wbu_hud')) {
+                const hud = savedHud(message, options);
+                if (hud) result.world.hud = hud;
             }
             applyChanges(result, manual?.changes, options, index);
         },
@@ -690,6 +723,7 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
             const { world, edits, pins } = result;
             delete world.pending;
             delete result.redirects;
+            if (options.hudOnly) return result;
             for (const kind of ['npcs', 'locations']) {
                 for (const item of world[kind]) {
                     const notes = [];

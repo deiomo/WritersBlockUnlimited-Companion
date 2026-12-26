@@ -203,3 +203,141 @@ test('one update call stores both codex and HUD on the active swipe, and ignores
     assert.equal(prompt, '');
     assert.equal(tracker.compute().world.hud.location, 'The vault');
 });
+
+function hudOnlyHost(settings = {}) {
+    const calls = [], state = {};
+    const prefs = {
+        hudOnly: true, hud: false, enabled: true, alife: true, nemesis: true, news: true,
+        hudTheme: 'midnight', hudTools: ['health', 'location', 'plot', 'poses'], ...settings,
+    };
+    const ctx = {
+        getCurrentChatId: () => 'story', chatMetadata: { wbu_codex: prefs },
+        chat: [{ mes: 'Welcome' }, { mes: 'They arrive.', swipe_id: 0, swipes: ['They arrive.', 'They wait.'], swipe_info: [{}, {}] }],
+        saveChat: async () => {},
+        generateRaw: async ({ prompt }) => {
+            calls.push(prompt);
+            return JSON.stringify({ scene: { location: 'Unwanted' }, npcs: [{ name: 'Unexpected' }],
+                alife: { goals: ['Extra'] }, news: [{ name: 'News' }], hud: sample });
+        },
+    };
+    const tracker = createTracker({
+        getContext: () => ctx, getProfile: () => '', setPrompt: text => state.text = text,
+        render: (_, world, status) => Object.assign(state, { world, status }),
+    });
+    return { ctx, prefs, calls, tracker, state };
+}
+
+test('HUD only isolates the request, returned data and story injection from the codex and simulations', async () => {
+    const { ctx, prefs, calls, tracker, state } = hudOnlyHost({ mode: 'roleplay' });
+    const secrets = {
+        scene: { location: 'Secret place', npcs: ['Secret person'] },
+        npcs: [{ name: 'Secret person', nemesis: 'Secret attack' }], locations: [{ name: 'Secret place' }],
+        alife: { goals: ['Secret move'] }, news: [{ name: 'Secret report' }], hud: sample,
+    };
+    ctx.chat[0] = tracked('Opening', secrets);
+    prefs.edits = { npcs: { secret: { name: 'Secret override' } } };
+    ctx.chat[0].extra.wbu_director = { changes: [{ kind: 'scene', field: 'time', value: 'Secret time' }] };
+    await tracker.update();
+    const request = calls[0][0].content;
+    const shape = JSON.parse(request.slice(request.indexOf('{')));
+    assert.deepEqual(shape, { hud: hudSchema(prefs) });
+    assert.match(request, /player character/);
+    assert.doesNotMatch(JSON.stringify(calls[0]), /Secret|nemesis|codex|alife|check warrant|trick|vault sings|folklore/i);
+    assert.match(JSON.parse(calls[0][1].content).prior, /The vault/);
+    const m = ctx.chat[1];
+    assert.deepEqual(m.extra.wbu_hud.update, { hud: cleanHud(sample, prefs) });
+    assert.equal(m.extra.wbu_codex, undefined);
+    assert.deepEqual(m.swipe_info[0].extra.wbu_hud, m.extra.wbu_hud);
+    assert.deepEqual(state.world, { ...createWorld(), hud: cleanHud(sample, prefs) });
+    assert.match(state.text, /The vault/);
+    assert.doesNotMatch(state.text, /Secret|Unwanted|Unexpected|Extra|News|trick|poses|codex/i);
+    assert.doesNotMatch(buildWorldPrompt(secrets, 'Secret', prefs), /Secret/);
+    assert.ok(tracker.historyAt(0).every(change => change.kind === 'hud'));
+    await assert.rejects(tracker.draft('npcs', 'A test'), /HUD only/);
+    await assert.rejects(tracker.saveDirector({ pins: { red: 'major' } }), /HUD only/);
+    assert.equal(calls.length, 1);
+    prefs.inject = false;
+    tracker.reset();
+    assert.equal(state.text, '');
+    assert.equal(state.world.hud.location, 'The vault');
+});
+
+test('HUD refresh preserves a full update even on the same swipe, with independent catch-up and rewind', async () => {
+    const { ctx, prefs, tracker, state } = hudOnlyHost();
+    const m = ctx.chat[1];
+    const saved = makeStored(m, { scene: { location: 'Dock' }, locations: [{ name: 'Dock' }], hud: { location: 'Old' } });
+    m.extra = { wbu_codex: saved };
+    const before = structuredClone(saved);
+    await tracker.update();
+    assert.deepEqual(m.extra.wbu_codex, before);
+    assert.equal(state.world.hud.location, 'The vault');
+    await tracker.saveDirector({ changes: [{ kind: 'hud', field: 'location', value: 'Library' }] });
+    assert.equal(state.world.hud.location, 'Library');
+    m.mes = m.swipes[1];
+    m.swipe_id = 1;
+    tracker.refresh();
+    assert.equal(state.text, '');
+    assert.deepEqual(tracker.timeline().missing, [1]);
+    await tracker.catchUp(1);
+    assert.equal(state.world.hud.location, 'The vault');
+    assert.deepEqual(tracker.timeline().missing, []);
+    prefs.hudOnly = false;
+    prefs.hud = true;
+    tracker.reset();
+    assert.deepEqual(tracker.timeline().missing, [1]);
+    assert.equal(state.world.locations.length, 0);
+    m.mes = m.swipes[0];
+    m.swipe_id = 0;
+    tracker.refresh();
+    assert.equal(state.world.locations[0].name, 'Dock');
+    assert.equal(state.world.hud.location, 'Library');
+    assert.deepEqual(m.extra.wbu_codex, before);
+    prefs.hudOnly = true;
+    ctx.chat.pop();
+    tracker.reset();
+    assert.deepEqual(state.world, createWorld());
+});
+
+test('empty tool selection spends no requests and assistant-only output never enters story context', async () => {
+    const { ctx, prefs, tracker, state, calls } = hudOnlyHost({ hudTools: [] });
+    await tracker.update();
+    await tracker.catchUp(5);
+    tracker.received(1);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(calls.length, 0);
+    assert.equal(ctx.chat[1].extra, undefined);
+    prefs.hudTools = ['plot', 'poses'];
+    tracker.reset();
+    await tracker.update();
+    assert.deepEqual(state.world.hud.plot, sample.plot);
+    assert.equal(state.text, '');
+    const saved = ctx.chat[1].extra.wbu_hud;
+    ctx.generateRaw = async () => '{"npcs":[],"locations":[]}';
+    await tracker.update();
+    assert.match(state.status, /No selected HUD fields/);
+    assert.equal(ctx.chat[1].extra.wbu_hud, saved);
+});
+
+test('mode changes discard in-flight requests and a failed HUD save rolls back without touching profiles', async () => {
+    const { ctx, prefs, tracker, state } = hudOnlyHost();
+    const msg = ctx.chat[1];
+    const saved = makeStored(msg, { npcs: [{ name: 'Tem' }] });
+    msg.extra = { wbu_codex: saved };
+    let done;
+    ctx.generateRaw = () => new Promise(resolve => { done = resolve; });
+    const pending = tracker.update();
+    await Promise.resolve();
+    prefs.hudOnly = false;
+    tracker.reset();
+    done(JSON.stringify({ hud: sample }));
+    await pending;
+    assert.deepEqual(msg.extra, { wbu_codex: saved });
+    prefs.hudOnly = true;
+    tracker.reset();
+    ctx.saveChat = async () => { throw Error('offline'); };
+    ctx.generateRaw = async () => JSON.stringify({ hud: sample });
+    await tracker.update();
+    assert.match(state.status, /offline/);
+    assert.deepEqual(msg.extra, { wbu_codex: saved });
+    assert.equal(msg.swipe_info[0].extra.wbu_hud, undefined);
+});

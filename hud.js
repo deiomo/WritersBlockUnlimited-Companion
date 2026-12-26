@@ -294,7 +294,9 @@ export function createHud({ change, update, position, savePosition }) {
         minimize.textContent = minimized ? '+' : '−';
         minimize.title = minimized ? 'Expand HUD' : 'Minimize HUD';
         minimize.setAttribute('aria-label', minimize.title);
-        refresh.disabled = busy;
+        refresh.disabled = busy || (options.hudOnly && !options.hudTools.length);
+        refresh.title = options.hudOnly ? 'Update HUD' : 'Update codex and HUD';
+        refresh.setAttribute('aria-label', refresh.title);
         refresh.textContent = busy ? 'Writing…' : 'Update';
         const labels = { trackers: 'Trackers', ideas: 'Assistants', setup: 'Setup' };
         tabs.replaceChildren(...Object.entries(labels).map(([key, label]) => {
@@ -324,7 +326,7 @@ export function createHud({ change, update, position, savePosition }) {
     }
 
     function render(options, world, status, busy, index) {
-        if (!world || !options.hud) return clear();
+        if (!world || !(options.hud || options.hudOnly)) return clear();
         last = { options, world, status, busy, index };
         draw();
     }
