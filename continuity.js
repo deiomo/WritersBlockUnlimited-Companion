@@ -122,7 +122,8 @@ export function differences(before, after, options) {
     for (const kind of [...profiles, ...(options.news ? ['news'] : [])]) {
         const left = new Map(before[kind].map(item => [nameKey(item.name), item]));
         for (const item of after[kind]) {
-            const key = profileNames(item).map(nameKey).find(k => left.has(k));
+            const original = item.id && before[kind].find(row => row.id === item.id);
+            const key = original ? nameKey(original.name) : profileNames(item).map(nameKey).find(k => left.has(k));
             const fields = fieldsFor(kind, options);
             if (kind === 'npcs') fields.push('tier');
             compare(kind, fields, left.get(key), item);

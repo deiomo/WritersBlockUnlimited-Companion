@@ -4,11 +4,11 @@ A SillyTavern extension for keeping characters, places and trackers consistent a
 
 ## Install
 
-1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 31 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
+1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 33 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
 3. Check **Keep companion on across chats** to enable it everywhere, or **Enable the companion for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.9.0 adds editable trackers, a minute-precise story clock, custom trackers, saved HUD setups, profile transfer and two independent visual tools. Existing messages and legacy pose records remain readable.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.10.0 tracks identity reveals, relationships and development for characters and places. Existing messages remain readable. The new features use the normal Codex update request. No extra AI calls or simulation systems are required.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
 
@@ -38,10 +38,38 @@ Mode changes affect new requests. Existing records stay in place. Select **Updat
 3. The companion processes the active timeline from oldest to newest, saving each result on its own message and swipe. It skips the initial greeting, system messages, OOC exchanges, user directions and replies with a valid saved update. Gaps from a less frequent schedule are eligible too.
 4. **Stop after this reply** finishes the current request. Start again to process the remaining gaps. Changing chats, editing messages or changing swipes can interrupt a batch. Failed requests leave completed replies intact. A truncated response or a missing HUD report stops catch-up at that message. **Retry message** targets the failed reply while it remains unchanged. Restart catch-up to continue the batch. Retrying can incur another charge. A failed or truncated refresh leaves the previous record in place.
 
+## Names, aliases and identity reveals
+
+Suppose you meet **The Fox** in message 12. In message 87, Mara learns that The Fox is **Elias Vale**. The Codex can keep one character with the same profile ID, role, relationships and history. Search for either name. Rewind to message 86 and the Codex will know him as The Fox again. A place such as **The Old House** can become **The Royal Palace** the same way.
+
+- **Automatic reveals** require the update model to mark a link as confirmed. The extension checks that both names occur in the newest story reply and that the supplied evidence quotes that reply with the new name. Claims, suspicions and false names stay separate from the confirmed name. A quote check cannot establish whether a character is lying. Review the evidence on the profile.
+- **Update identity** lets you record a name and choose Unknown, Suspected, Claimed, False or Confirmed. Add a reason and the names of witnesses. Select **Common knowledge** for a public reveal. A confirmed change keeps the old name searchable. If the other profile already exists, review the merge first.
+- **Possible match** flags overlapping names or an uncertain link. **Review merge** opens a comparison with the candidate selected. Start from the profile whose name you want to keep. **Keep separate** dismisses the suggestion for that pair and prevents future automatic identity merges on that timeline. You can still merge manually. A shared nickname alone cannot select between multiple owners.
+- **Private identities** use the earlier name in structured story references when no recorded witness is in the scene. With a witness present, the prompt identifies who knows the name. The Codex and the background updater can still see the full profile. Chat text, free-form notes, independent trackers and lorebooks can contain the name. Check **Story context** when secrecy matters.
+- Identity changes and duplicate decisions follow the message and swipe. Rewind past a reveal to restore the earlier profiles. Old updates have no recorded reveal evidence. Use **Update identity** or **Merge duplicate** to correct older entries.
+
+## NPC relationships and development
+
+Open **Characters → Edit** to change these fields. The normal field locks apply.
+
+| Field | What to enter |
+|---|---|
+| Relationships | One line per person, such as “Mara — trusts her after the rescue”. Mara can have a different opinion of him. |
+| Personal memories | Events this character remembers, one per line. |
+| Concealed information | Secrets this character keeps from others, one per line. |
+| What they know and what they wrongly believe | Separate knowledge from mistaken beliefs. |
+| Condition and life status | Injuries, recovery and an explicit status of alive, missing or deceased. Absence alone does not establish a death. |
+
+Updates add memories and secrets and revise individual relationships by name. **Development history** shows up to 60 recent changes per profile, with the message, earlier value, new value and a reason when supplied. A character’s first recorded message can differ from their actual introduction if you started tracking later. The same history covers changes to places.
+
+**Filter characters** lets you browse active, recurring, background, missing, deceased or archived characters. The default list hides archived entries. Search by name to find one, or select Archived and use **Restore**. Minor characters automatically move to the archive after 30 full Codex updates with no profile update or recorded appearance. A new appearance can bring them back. Pin someone major to keep them on the list, or use **Archive** and **Restore** for a manual choice.
+
+Archived characters stay searchable and can return to story context when mentioned or present. They and deceased characters are excluded from individual off-screen simulation suggestions. Other characters can still remember them. A-Life and Nemesis can use conditions and relationships when enabled. **HUD only** leaves Codex tracking paused.
+
 ## Manage profiles
 
 - **Codex → Manage → Export profiles** downloads the visible characters and locations in WBU JSON format. **Import profiles** previews the count and adds new names at the current message. It skips duplicate names, aliases, ignored entries and invalid profiles. Deleting that message removes the import. A file can contain up to 1,000 characters and 1,000 locations, with a 25 MB file limit.
-- **Export lorebook** downloads a separate World Info JSON file. Import it through SillyTavern’s World Info menu. It uses names, aliases and location keys as triggers. Both exports contain Workbench details and leave out suggested simulation moves, locks, settings and chat history. Review profiles for sensitive information before sharing a file.
+- **Export lorebook** downloads a separate World Info JSON file. Import it through SillyTavern’s World Info menu. It uses names, aliases and location keys as triggers. Both exports include profile fields, including archived entries, real names, relationships and secrets. They leave out identity visibility rules, development history, suggested simulation moves, locks, settings and chat history. Review profiles for sensitive information before sharing a file.
 - **Ignore** hides a profile and skips matching updates for this chat. Add names ahead of time in **Manage**. Select **×** beside a name to reveal previously stored entries. This list only filters profiles. Mentions in scene notes, other profiles, chat history and lorebooks can still reach the AI. The ignored list stays with the chat.
 
 ## Review and correct the codex

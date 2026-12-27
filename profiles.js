@@ -4,6 +4,11 @@ export const PROFILES = {
     npcs: [
         ['Identity', 'identity', ['name', 'fullName', 'aliases', 'age', 'race', 'role']],
         ['Current status', 'current_status', ['statusWhere', 'statusFeel']],
+        ['Condition', 'condition', ['condition']],
+        ['Life status', 'life_state', ['lifeState']],
+        ['Relationships', 'relationships', ['bonds']],
+        ['Personal memories', 'memories', ['memories']],
+        ['Concealed information', 'secrets', ['secrets']],
         ['Look', 'look', ['look']],
         ['Presence & body language', 'presence', ['presence']],
         ['Function in the story', 'function_in_story', ['function', 'connection']],
@@ -38,7 +43,7 @@ export const LABELS = {
 for (const groups of Object.values(PROFILES)) {
     for (const [title, , keys] of groups) if (keys.length === 1) LABELS[keys[0]] = title;
 }
-export const LISTS = new Set(['tags', 'triggers', 'dialogue', 'actions', 'objects', 'people', 'rules']);
+export const LISTS = new Set(['tags', 'triggers', 'dialogue', 'bonds', 'memories', 'secrets', 'actions', 'objects', 'people', 'rules']);
 export const SCALES = ['room', 'building', 'settlement', 'region', 'nation', 'world'];
 export const SIMULATION = ['alife', 'nemesis'];
 
@@ -81,7 +86,7 @@ export function profileText(kind, entry, budget = Infinity) {
     const base = entry.name.replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '') || 'name';
     const sections = PROFILES[kind].map(([, tag, keys]) => [tag, bodyFor(tag, keys, entry)]);
     const priority = kind === 'npcs'
-        ? ['identity', 'current_status', 'want', 'behavior', 'voice', 'personality', 'function_in_story', 'look']
+        ? ['identity', 'life_state', 'condition', 'current_status', 'relationships', 'want', 'behavior', 'voice', 'memories', 'secrets', 'personality', 'function_in_story', 'look']
         : ['identity', 'vibe', 'ways_in_and_out', 'rules_and_dangers', 'layout', 'notable_people', 'whos_here'];
     const order = [...new Set([...priority, ...sections.map(([tag]) => tag)])];
     const available = new Map(sections);

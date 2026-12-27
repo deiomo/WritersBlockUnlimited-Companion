@@ -1,4 +1,5 @@
 import { fieldsFor, relatedNotes } from './prompt.js';
+import { STATES, LIFE_STATES, suggestions } from './identity.js';
 import { nameKey } from './text.js';
 import { PROFILES, LABELS, LISTS, SCALES, SIMULATION, formText, profileNames, profileText } from './profiles.js';
 import { editProfile, locksFor, mergePlan } from './continuity.js';
@@ -107,15 +108,18 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
         for (const key of keys) {
             const row = el('label', '', keys.length === 1 && tag !== 'simulation' ? '' : label(key));
             const single = ['name', 'fullName', 'aliases', 'age', 'race', 'role', 'tone', 'type', 'keys', 'partOf', 'contains'];
-            const input = el(key === 'scale' ? 'select' : single.includes(key) ? 'input' : 'textarea', 'text_pole');
+            const input = el(['scale', 'lifeState'].includes(key) ? 'select' : single.includes(key) ? 'input' : 'textarea', 'text_pole');
             input.setAttribute('aria-label', label(key));
-            if (key === 'scale') {
+            if (key === 'lifeState') {
+                input.append(new Option('Unspecified', ''), ...LIFE_STATES.map(state => new Option(label(state), state)));
+            } else if (key === 'scale') {
                 input.append(new Option('Unspecified', ''), ...SCALES.map(scale => new Option(scale, scale)));
             } else {
                 if (key === 'name') input.maxLength = 60;
                 else if (!LISTS.has(key) && !['notes', 'aliases', 'keys'].includes(key)) input.maxLength = 600;
                 if (key === 'notes') input.maxLength = MANUAL_NOTES_LIMIT;
                 if (LISTS.has(key)) input.placeholder = 'One per line';
+                if (key === 'bonds') input.placeholder = 'One per line, e.g. Mara — trusts her after the rescue';
                 if (key === 'aliases' || key === 'keys') input.placeholder = 'Separate with commas';
             }
             input.value = formText(entry?.[key]);
@@ -192,7 +196,13 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
     const list = el('div', 'wbu-list');
     const pane = el('div', 'wbu-pane');
     const add = button('+ New', () => edit(null));
-    sidebar.append(search, add, list);
+    const filter = el('select', 'text_pole wbu-filter');
+    filter.setAttribute('aria-label', 'Filter characters');
+    for (const title of ['Current', 'Active', 'Recurring', 'Background', 'Missing', 'Deceased', 'Archived', 'All']) {
+        filter.append(new Option(title === 'Current' ? 'All except archived' : title, title));
+    }
+    filter.addEventListener('change', () => { selected = ''; draw(); });
+    sidebar.append(search, add, filter, list);
     layout.append(sidebar, pane);
     dialog.append(head, tabs, layout);
     let kind = hudOnly ? 'history' : 'npcs';
@@ -223,7 +233,7 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
         });
     }
 
-    function merge(target, world, options) {
+    function merge(target, world, options, proposed) {
         editing = true;
         sidebar.hidden = tabs.hidden = true;
         const select = el('select', 'text_pole');
@@ -285,9 +295,133 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             }
             if (details.children.length) review.append(el('h4', '', 'Combined details'), details);
         });
+        if (proposed && sources.includes(proposed)) {
+            select.value = String(sources.indexOf(proposed));
+            select.dispatchEvent(new Event('change'));
+        }
         pane.replaceChildren(el('h3', '', 'Merge into ' + target.name), el('p', '',
             'The other name will point to this profile. This change follows the current message and swipe.'), select, review, actions);
         pane.scrollTop = 0;
+    }
+
+    function identityEditor(entry, world, options) {
+        editing = true;
+        sidebar.hidden = tabs.hidden = true;
+        const form = el('form', 'wbu-editor');
+        const link = entry.identity;
+        const input = (title, value, maxLength) => {
+            const row = el('label', '', title);
+            const node = el('input', 'text_pole');
+            node.maxLength = maxLength;
+            node.value = value ?? '';
+            row.append(node);
+            form.append(row);
+            return node;
+        };
+        const status = el('select', 'text_pole');
+        status.setAttribute('aria-label', 'Identity status');
+        for (const key of STATES) status.append(new Option(label(key), key));
+        status.value = link?.status ?? 'confirmed';
+        form.append(el('h3', '', 'Identity · ' + entry.name), el('p', '', 'A confirmed name becomes the profile title. The old name still finds this entry. Other states record a claim without merging profiles.'),
+            el('strong', '', 'Identity status'), status);
+        const name = input(kind === 'locations' ? 'Revealed place name' : 'Revealed or claimed name', link?.name, 60);
+        const evidence = input('Evidence or reason', link?.evidence, 350);
+        const people = input('Who knows this? Separate names with commas', link?.knownBy.join(', '), 600);
+        const check = el('input');
+        check.type = 'checkbox';
+        check.checked = link?.public ?? false;
+        const publicRow = el('label', 'wbu-choice');
+        publicRow.append(check, 'Common knowledge');
+        const sync = () => {
+            people.disabled = check.checked || status.value === 'unknown';
+            name.required = status.value !== 'unknown';
+            check.disabled = status.value === 'unknown';
+        };
+        check.onchange = status.onchange = sync;
+        sync();
+        const error = el('p', 'wbu-error');
+        error.setAttribute('role', 'alert');
+        const actions = el('div', 'wbu-actions');
+        const save = el('button', 'wbu-primary', 'Save identity');
+        save.type = 'submit';
+        actions.append(save, button('Cancel', draw));
+        form.append(publicRow, el('small', '', 'Leave the witness list empty for a private identity. Changes follow ' + options.position + '.'), error, actions);
+        form.onsubmit = async event => {
+            event.preventDefault();
+            const key = nameKey(name.value);
+            const confirmed = status.value === 'confirmed';
+            if (!key && status.value !== 'unknown') {
+                error.textContent = 'Enter a name.';
+                return;
+            }
+            if (confirmed && world[kind].some(row => row !== entry && profileNames(row).some(n => nameKey(n) === key))) {
+                error.textContent = 'That name belongs to another entry. Use Merge duplicate to review the two profiles first.';
+                return;
+            }
+            const value = { name: name.value.trim(), status: status.value, knownBy: people.value.split(','),
+                public: check.checked, evidence: evidence.value.trim() };
+            save.disabled = true;
+            try {
+                await change({ changes: [{ kind, name: entry.name, field: '$identity', value }] }, options.anchor);
+                selected = confirmed ? key : nameKey(entry.name);
+                search.value = '';
+                draw();
+            } catch (problem) {
+                save.disabled = false;
+                error.textContent = problem.message;
+            }
+        };
+        pane.replaceChildren(form);
+        pane.scrollTop = 0;
+    }
+
+    function identityDetails(entry, world, options) {
+        const when = at => at < 0 ? 'Before chat' : 'Message ' + (at + 1);
+        const link = entry.identity;
+        const summary = el('section', 'wbu-bio');
+        const row = el('div', 'wbu-badges');
+        for (const text of [entry.archived && 'Archived', entry.relevance, link && label(link.status)]) {
+            if (text) row.append(el('span', '', text));
+        }
+        if (row.children.length) summary.append(row);
+        const dates = ['First recorded · ' + when(entry.firstSeen)];
+        if (entry.lastSeen != null && entry.lastSeen !== entry.firstSeen) dates.push('Last seen · ' + when(entry.lastSeen));
+        summary.append(el('small', '', dates.join('   /   ')));
+        if (link) {
+            const details = el('div', 'wbu-reveal');
+            const confirmed = link.status === 'confirmed';
+            const text = confirmed ? (link.from === link.name ? link.name : link.from + ' → ' + link.name)
+                : [label(link.status), link.name].filter(Boolean).join(' · ');
+            details.append(el('strong', '', text), el('small', '', (confirmed ? 'Revealed · ' : 'Recorded · ') + when(link.at)));
+            if (link.evidence) details.append(el('div', '', link.evidence));
+            if (link.status !== 'unknown') details.append(el('small', '', link.public ? 'Common knowledge'
+                : link.knownBy.length ? 'Known by ' + link.knownBy.join(', ') : 'Private · No witnesses recorded'));
+            summary.append(details);
+        }
+        pane.append(summary);
+        for (const { other, reason } of suggestions(entry, world[kind], kind).slice(0, 5)) {
+            const card = el('div', 'wbu-match');
+            const actions = el('div', 'wbu-actions');
+            const review = button('Review merge', () => merge(entry, world, options, other));
+            const separate = button('Keep separate', () => {
+                change({ changes: [{ kind, name: entry.name, field: '$separate', value: other.id }] }, options.anchor).catch(reportError);
+            });
+            separate.disabled = review.disabled = options.busy;
+            actions.append(review, separate);
+            card.append(el('strong', '', 'Possible match · ' + other.name), el('small', '', reason), actions);
+            pane.append(card);
+        }
+        if (!entry.events?.length) return;
+        const history = el('details', 'wbu-development');
+        history.append(el('summary', '', 'Development history · ' + entry.events.length));
+        for (const item of [...entry.events].reverse()) {
+            const group = el('div', 'wbu-event');
+            const details = [item.before, item.after || 'Cleared'].filter(Boolean).join(' → ');
+            group.append(el('small', '', when(item.at) + ' · ' + label(item.field)), el('div', '', details));
+            if (item.reason) group.append(el('small', '', item.reason));
+            history.append(group);
+        }
+        pane.append(history);
     }
 
     function showHistory(world, options) {
@@ -344,7 +478,8 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             const renamed = name && !current && world[section].some(e => profileNames(e).some(n => nameKey(n) === nameKey(name)));
             const restored = whole ? Boolean(current) === Boolean(before)
                 : JSON.stringify(current?.[field] ?? null) === JSON.stringify(before);
-            if (renamed) group.append(el('small', '', 'This name now belongs to a different profile.'));
+            if (field === 'name' && section !== 'news') group.append(el('small', '', 'Use Update identity to correct a revealed name.'));
+            else if (renamed) group.append(el('small', '', 'This name now belongs to a different profile.'));
             else if (locked) group.append(el('small', '', 'Locked · Unlock in Edit first.'));
             else if (restored) group.append(el('small', '', 'Already at earlier value'));
             else if (name && !current && !whole) group.append(el('small', '', 'Profile no longer present'));
@@ -502,9 +637,18 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             return;
         }
         add.hidden = kind === 'news';
+        filter.hidden = kind !== 'npcs';
         const query = search.value.trim().toLowerCase();
         const fields = fieldsFor(kind, options);
-        const entries = world[kind].filter(item => fields.some(key => formText(item[key]).toLowerCase().includes(query)))
+        const entries = world[kind].filter(item => {
+            if (kind === 'npcs') {
+                if (filter.value === 'Current' && item.archived && !query) return false;
+                if (filter.value === 'Archived' && !item.archived) return false;
+                if (!['Current', 'Archived', 'All'].includes(filter.value) && item.relevance !== filter.value) return false;
+            }
+            return fields.some(key => formText(item[key]).toLowerCase().includes(query))
+                || [item.identity?.from, item.identity?.name, item.identity?.status, item.relevance].some(s => s?.toLowerCase().includes(query));
+        })
             .sort((a, b) => Number(!!b.major) - Number(!!a.major) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
         const entry = entries.find(e => nameKey(e.name) === selected) ?? entries[0];
         selected = nameKey(entry?.name);
@@ -517,7 +661,7 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             return pick;
         }));
         if (!entry) {
-            pane.append(el('p', '', query ? 'No matches.' : kind === 'news' ? 'No reports yet.' : 'Update from a story reply or choose + New to write an entry.'));
+            pane.append(el('p', '', query || (kind === 'npcs' && filter.value !== 'Current') ? 'No matches.' : kind === 'news' ? 'No reports yet.' : 'Update from a story reply or choose + New to write an entry.'));
             return;
         }
         pane.append(el('h3', '', entry.name));
@@ -547,6 +691,16 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
                 }
             });
             actions.append(button('Edit', () => edit(entry)), copy);
+            const identity = button('Update identity', () => identityEditor(entry, world, options));
+            identity.disabled = options.busy;
+            actions.append(identity);
+            if (kind === 'npcs') {
+                const archive = button(entry.archived ? 'Restore' : 'Archive', () => {
+                    change({ changes: [{ kind, name: entry.name, field: '$archive', value: !entry.archived }] }, options.anchor).catch(reportError);
+                });
+                archive.disabled = options.busy;
+                actions.append(archive);
+            }
             if (world[kind].length > 1) actions.append(button('Merge duplicate', () => merge(entry, world, options)));
             const ignore = button('Ignore', () => {
                 if (!confirm('Hide ' + entry.name + ' and skip its profile in this chat? You can undo this in Manage.')) return;
@@ -569,6 +723,7 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             for (const key of fields) if (key !== 'name') note(notes, key, entry[key]);
             return;
         }
+        identityDetails(entry, world, options);
         const locked = Object.keys(locksFor(kind, entry, options)).filter(key => fields.includes(key));
         if (locked.length) pane.append(el('p', 'wbu-budget-note', 'Locked · ' + locked.map(label).join(', ')));
         const related = relatedNotes(entry, world, options);

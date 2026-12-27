@@ -1,8 +1,9 @@
 // Text sent to the tracker AI, and the short world block the story AI reads.
 
-import { shortName, NPC_FIELDS, LOCATION_FIELDS, NEWS_FIELDS, ALIFE_FIELDS } from './core.js';
+import { labelIndex, shortName, NPC_FIELDS, LOCATION_FIELDS, NEWS_FIELDS, ALIFE_FIELDS } from './core.js';
 import { LISTS, SCALES, SIMULATION, profileNames, profileText } from './profiles.js';
 import { trackerContext, hudRequest, hudKeys, VISUALS } from './hudData.js';
+import { identityNote, storyView } from './identity.js';
 import { nameKey, NO_SPACES } from './text.js';
 
 const cut = (text, max) => {
@@ -42,6 +43,7 @@ export function isMentioned(entry, text, textLower = text ? text.toLowerCase() :
         return NO_SPACES.test(word) ? true : boundaryRegex(word, 'u').test(text);
     };
     const customKeys = entry.keys?.split(',').map(word => word.trim()).filter(Boolean);
+    if (customKeys?.length && entry.identity?.status === 'confirmed') customKeys.unshift(entry.name);
     for (const label of customKeys?.length ? customKeys : profileNames(entry)) {
         const value = String(label ?? '').trim();
         if ((value.length >= 2 || NO_SPACES.test(value)) && found(value, true)) return true;
@@ -80,10 +82,23 @@ function describe(entry, fields, length) {
     return cut(entry.name, 60) + (facts.length ? ' — ' + cut(facts.join(' | '), length) : '');
 }
 
+function visibleName(item) {
+    const link = item.identity;
+    return link?.status === 'confirmed' && !link.public ? link.from : item.name;
+}
+
+function contextProfile(kind, item, budget) {
+    const note = identityNote(item);
+    const profile = profileText(kind, item, budget);
+    // Keep the knowledge boundary in the same budget block as the name.
+    return note ? 'Identity of ' + item.name + ' · ' + note + '\n' + profile : profile;
+}
+
 /** Story context doubles as prior evidence for the tracker. Simulated leads
  * are always separated from observed facts and never prescribe a plot beat. */
 function worldBlocks(world, mentions, options, compact = false, tracking = false) {
     if (options.hudOnly) return trackerContext(world.hud, options, { compact, tracking });
+    if (!tracking) world = storyView(world);
     const lines = [];
     const scene = world.scene && { ...world.scene };
     if (scene) {
@@ -99,23 +114,28 @@ function worldBlocks(world, mentions, options, compact = false, tracking = false
     if (compact) lines.push(...trackers);
     if (scene && Object.keys(scene).length) lines.push('Last scene ' + JSON.stringify(scene));
     if (!compact) lines.push(...trackers);
-    const cast = new Set((scene?.npcs ?? []).map(nameKey));
-    const present = entry => [...profileNames(entry), shortName(entry.name)].some(n => n && cast.has(nameKey(n)));
+    const labels = labelIndex(world.npcs).index;
+    const cast = new Set((scene?.npcs ?? []).map(n => labels.get(nameKey(n))));
+    const present = entry => cast.has(entry);
+    const named = entry => {
+        if (!entry.aliases && !entry.fullName) return isMentioned(entry, mentions);
+        const aliases = profileNames(entry).slice(1).filter(name => labels.get(nameKey(name)) === entry);
+        return isMentioned({ name: entry.name, aliases: aliases.join(', ') }, mentions);
+    };
     const recent = list => [...list].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    const people = recent(world.npcs);
+    const people = recent(world.npcs).filter(n => !n.archived || present(n) || named(n));
     const places = recent(world.locations);
-    const named = entry => isMentioned(entry, mentions);
     const here = entry => scene?.location && [entry.name, ...(entry.keys?.split(',') ?? [])].some(n => n && nameKey(n) === nameKey(scene.location));
     const selected = people.filter(n => present(n) || named(n))
         .sort((a, b) => Number(named(b)) - Number(named(a)) || Number(b.major) - Number(a.major)).slice(0, 10);
-    for (const npc of selected) lines.push(profileText('npcs', npc, npc.major ? 1250 : 650));
-    const others = people.filter(n => !selected.includes(n));
+    for (const npc of selected) lines.push(contextProfile('npcs', npc, npc.major ? 1250 : 650));
+    const others = people.filter(n => !selected.includes(n) && !n.archived && !['deceased', 'missing'].includes(n.lifeState));
     const known = [...others.filter(n => n.major).slice(0, 40), ...others.filter(n => !n.major).slice(0, 10)];
-    if (known.length) lines.push('Other characters · ' + cut(known.map(n => n.name).join(', '), 500));
+    if (known.length) lines.push('Other characters · ' + cut(known.map(visibleName).join(', '), 500));
     const settings = places.filter(loc => here(loc) || named(loc)).sort((a, b) => Number(!!here(b)) - Number(!!here(a))).slice(0, 3);
-    for (const place of settings) lines.push(profileText('locations', place, 1100));
+    for (const place of settings) lines.push(contextProfile('locations', place, 1100));
     const otherPlaces = places.filter(loc => !settings.includes(loc));
-    if (otherPlaces.length) lines.push('Other locations · ' + cut(otherPlaces.slice(0, 30).map(loc => loc.name).join(', '), 350));
+    if (otherPlaces.length) lines.push('Other locations · ' + cut(otherPlaces.slice(0, 30).map(visibleName).join(', '), 350));
     if (options.news) {
         for (const item of recent(world.news).slice(0, 3)) lines.push('News ' + describe(item, ['type', 'event', 'effect'], 200));
     }
@@ -125,9 +145,9 @@ function worldBlocks(world, mentions, options, compact = false, tracking = false
     const candidates = [...focus, ...recent([...people, ...places]).filter(e => !focus.has(e))];
     for (const key of SIMULATION) {
         if (!options[key]) continue;
-        const leads = candidates.filter(entry => entry[key]).slice(0, 6).map(entry => {
+        const leads = candidates.filter(entry => entry[key] && entry.lifeState !== 'deceased' && !entry.archived).slice(0, 6).map(entry => {
             const constraints = people.includes(entry)
-                ? ['want', 'statusWhere', 'knows', 'wrongBelief', 'connection', 'triggers']
+                ? ['lifeState', 'condition', 'bonds', 'want', 'statusWhere', 'knows', 'wrongBelief', 'connection', 'triggers']
                 : ['access', 'traffic', 'rules', 'time', 'people'];
             return describe(entry, [key, ...constraints], 320);
         });
@@ -201,7 +221,7 @@ export async function budgetedPrompt(world, mentions, options, countTokens) {
 }
 
 const guidance = {
-    npcs: "Use Writer's Workbench side character profiles. Separate statusWhere and statusFeel from lasting personality tags. Give a function in the story, cast connection and want. Each behavior trigger pairs a condition with an observable response. Keep knows distinct from wrongBelief. Use tone and short dialogue examples. Separate aliases with commas.",
+    npcs: "Use Writer's Workbench side character profiles. Separate statusWhere and statusFeel from lasting personality tags. Give a function in the story, cast connection and want. Each behavior trigger pairs a condition with an observable response. Keep knows distinct from wrongBelief. Use tone and short dialogue examples. Separate aliases with commas. Each bonds line is directional, written as Name — how this person feels about them and why. Never assume reciprocity. Record only personal memories, concealed information in secrets, established injuries or recovery in condition and explicit lifeState (alive, missing or deceased). Absence alone proves nothing.",
     locations: "Use Writer's Workbench location profiles. Give concrete senses (vibe), entrances and nearby paths (access), occupancy (traffic), scene actions, objects, people with roles, dangers (rules), spatial layout and changes over time. Use place names for partOf and contains. Use comma-separated keys only for specific alternate triggers. Scale is " + SCALES.join(', ') + '.',
 };
 
@@ -219,12 +239,12 @@ function simulationRules(options) {
 function simulationCast(world, mentions) {
     const newest = (a, b) => (b.updatedAt ?? -1) - (a.updatedAt ?? -1);
     const cast = new Set((world.scene?.npcs ?? []).map(nameKey));
-    const offstage = world.npcs.filter(n => !profileNames(n).some(name => cast.has(nameKey(name))) && !isMentioned(n, mentions))
+    const offstage = world.npcs.filter(n => !n.archived && n.lifeState !== 'deceased' && !profileNames(n).some(name => cast.has(nameKey(name))) && !isMentioned(n, mentions))
         .sort((a, b) => Number(b.major) - Number(a.major) || newest(a, b)).slice(0, 6);
     const places = world.locations.filter(place => nameKey(place.name) !== nameKey(world.scene?.location))
         .sort(newest).slice(0, 4);
     return [
-        ...offstage.map(n => describe(n, ['want', 'statusWhere', 'connection', 'wrongBelief', 'knows', 'triggers'], 300)),
+        ...offstage.map(n => describe(n, ['lifeState', 'condition', 'bonds', 'want', 'statusWhere', 'connection', 'wrongBelief', 'knows', 'memories', 'triggers'], 300)),
         ...places.map(place => describe(place, ['people', 'access', 'traffic', 'rules', 'time'], 300)),
     ];
 }
@@ -263,8 +283,11 @@ export function buildTrackerRequest(world, recent, options = {}, lore) {
     if (options.hudOnly) return hudOnlyRequest(world, recent, options, lore);
     const shape = {
         scene: { chapter: '', region: '', location: '', date: '', time: '', weather: '', npcs: ['names present'] },
-        npcs: [{ ...template('npcs', options), tier: 'major or minor' }],
-        locations: [template('locations', options)],
+        npcs: [{ ...template('npcs', options), tier: 'major or minor', changeReason: '' }],
+        locations: [{ ...template('locations', options), changeReason: '' }],
+        identities: [{ kind: 'npcs or locations', from: 'existing name', name: 'revealed or proposed name',
+            status: 'unknown, suspected, claimed, false or confirmed', evidence: 'exact quote from newest reply',
+            knownBy: ['witness names'], public: false }],
     };
     const rules = [
         "Maintain the continuity codex for Writer's Block Unlimited. " + responseFormat(options),
@@ -272,6 +295,9 @@ export function buildTrackerRequest(world, recent, options = {}, lore) {
         'Write concise, concrete entries in the language of the prose for named characters including the protagonist, and for distinct locations. Capture voice, behaviour under pressure, relationships, spatial layout and sensory details when supported. Never fill gaps by invention.',
         'Use a precise h:mm AM/PM story clock in scene.time, e.g. 6:02 AM. Keep it consistent with hud.time. Keep private knowledge with its owner and distinguish observation, hearsay and mistaken belief.',
         guidance.npcs, guidance.locations, ...simulationRules(options),
+        'For changes to an existing profile, give a brief supported cause in changeReason. Record only new memories or secrets and changed bonds. Keep private facts with their owner. Never turn someone else’s knowledge into personal knowledge.',
+        'Use identities for aliases, disguises and place-name reveals. Use the existing name in from, even if only a title. Use confirmed only when the newest story explicitly establishes they are the same. Both names must appear in the newest story. Quote the evidence verbatim including the new name. Record only demonstrated witnesses in knownBy. Set public true only for common knowledge. Claims, suspicions, lies, resemblance and lore alone cannot confirm a link.',
+        'Pairs in keepSeparate are different identities. Do not combine them. Use the previous profile name until confirmation. Never put an unverified identity into aliases, fullName, keys, or a second profile. After confirmation use the revealed name and keep the old name searchable. Keep separate people who share a title or nickname distinct. Return identities as an empty array if nothing changed.',
         'Use actual dialogue from the prose. Never convert a possibility into status, knowledge, location changes or dialogue.',
         'Return the complete current scene where known, using an empty cast array when nobody is present. For new or changed entries include the exact name and only supported new or changed fields. Reuse canonical names. Mark central characters major and passing ones minor. Omit unknown fields. Use empty arrays for no changes.',
     ];
@@ -287,10 +313,21 @@ export function buildTrackerRequest(world, recent, options = {}, lore) {
     if (lore?.length) rules.push(referenceRule);
     const mentions = recent.map(m => m.text).join('\n');
     const prior = wrap(worldBlocks(world, mentions, options, false, true), options);
+    const distinct = [];
+    for (const list of [world.npcs, world.locations]) {
+        for (const entry of list) {
+            if (!entry.apart?.length || entry.archived) continue;
+            for (const id of entry.apart) {
+                const other = list.find(item => item.id === id);
+                if (other && !other.archived) distinct.push([entry.name, other.name]);
+            }
+        }
+    }
+    const keepSeparate = distinct.length ? distinct.slice(-20) : undefined;
     const offstage = options.alife || options.nemesis ? simulationCast(world, mentions) : undefined;
     return [
         { role: 'system', content: [...rules, JSON.stringify(shape)].join('\n') },
-        { role: 'user', content: JSON.stringify({ prior, offstage, lore, excerpts: recent }) },
+        { role: 'user', content: JSON.stringify({ prior, offstage, keepSeparate, lore, excerpts: recent }) },
     ];
 }
 

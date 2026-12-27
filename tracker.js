@@ -299,13 +299,15 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
             const existing = storedUpdate(message, options);
             const missingHud = hudKeys(options).length && !update.hud;
             const missingTime = hudKeys(options).includes('time') && !update.hud?.time;
-            const empty = !update.hud && !update.scene && !update.alife && !update.npcs?.length && !update.locations?.length && !update.news?.length;
+            const empty = !update.identities?.length && !update.hud && !update.scene && !update.alife && !update.npcs?.length && !update.locations?.length && !update.news?.length;
             if (truncated || (missingHud && (catchingUp || existing)) || (missingTime && existing?.hud?.time) || (empty && existing)) {
                 retry = attempt;
                 const reason = truncated ? 'Incomplete reply.' : missingHud ? 'The model omitted the HUD.'
                     : missingTime ? 'No exact clock returned.' : 'Empty update.';
                 return reason + ' Retry message ' + (index + 1) + '.';
             }
+            // Only the extension can opt records into explicit identity linking.
+            if (!options.hudOnly) update.identityVersion = 1;
             const record = makeStored(message, update);
             const key = options.hudOnly ? 'wbu_hud' : 'wbu_codex';
             await saveRecord(getContext(), message, key, record);

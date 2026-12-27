@@ -1339,3 +1339,61 @@
     margin-inline: auto;
     width: min(200px, 100%);
 }
+
+/* Identity, duplicate review and development history */
+#wbu-codex .wbu-filter {
+    grid-column: 1 / -1;
+    width: 100%;
+}
+#wbu-codex :is(.wbu-bio,.wbu-match,.wbu-development) {
+    display: grid;
+    gap: 0.55em;
+    border: 1px solid var(--wbu-line);
+    border-radius: 9px;
+    margin: 0 0 0.7em;
+    padding: 0.8em;
+}
+#wbu-codex .wbu-bio {
+    background: color-mix(in srgb, #6accba 7%, transparent);
+}
+#wbu-codex .wbu-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45em;
+}
+#wbu-codex .wbu-badges span {
+    font-size: .82em;
+    padding: 0.25em 0.7em;
+    border-radius: 1em;
+    background: color-mix(in srgb, #72d8c0 17%, transparent);
+}
+#wbu-codex .wbu-match {
+    background: color-mix(in srgb, #e4b36a 9%, transparent);
+    border-color: color-mix(in srgb, #e4b36a 55%, transparent);
+}
+#wbu-codex .wbu-match .wbu-actions {
+    margin: 0;
+}
+#wbu-codex .wbu-development summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+#wbu-codex :is(.wbu-event,.wbu-reveal) {
+    display: grid;
+    gap: .35em;
+    line-height: 1.4;
+    border-top: 1px solid var(--wbu-line);
+    padding-top: .65em;
+    margin-top: .4em;
+}
+#wbu-codex :is(.wbu-event,.wbu-reveal,.wbu-bio) small {
+    opacity: .85;
+}
+@media (max-width: 600px) {
+    #wbu-codex .wbu-sidebar {
+        gap: .3em;
+    }
+    #wbu-codex .wbu-list {
+        max-height: 13dvh;
+    }
+}
