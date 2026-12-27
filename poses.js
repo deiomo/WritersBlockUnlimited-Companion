@@ -1,5 +1,4 @@
-// All geometry is local. The model can select a pose and a facing direction,
-// but never supplies markup, SVG attributes or executable drawing commands.
+// Local renderer for old message records and models using the legacy pose list.
 const bones = {
     stand: 'M0 23V49 M-14 46L0 29L14 46 M-11 75L0 49L11 75',
     walk: 'M3 23L0 49 M-15 43L3 29L15 39L20 32 M-18 75L0 49L14 60L16 75',

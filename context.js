@@ -7,9 +7,19 @@ export const SOURCE_DEFAULTS = {
 // Keep permissions local to the user's settings. Imported chat metadata
 // cannot grant access to a local book or select a different connection.
 export function sourceKey(ctx) {
+    // SillyTavern changes characterId for every speaker in a group.
+    if (ctx.groupId != null && ctx.groupId !== '') return JSON.stringify([ctx.groupId, null, ctx.getCurrentChatId()]);
     const avatar = ctx.characters?.[ctx.characterId]?.avatar;
     const character = avatar ?? (ctx.characterId == null ? null : { id: ctx.characterId });
-    return JSON.stringify([ctx.groupId ?? null, character, ctx.getCurrentChatId()]);
+    return JSON.stringify([null, character, ctx.getCurrentChatId()]);
+}
+
+export function renamedKeys({ avatarId, groupId, oldFileName, newFileName }) {
+    if (!oldFileName || !newFileName || (!avatarId && groupId == null)) return [];
+    return [oldFileName, newFileName].map(file => sourceKey({
+        groupId, characterId: 0, characters: [{ avatar: avatarId }],
+        getCurrentChatId: () => file.replace(/\.jsonl$/i, ''),
+    }));
 }
 
 export function connectionFor(task, settings, profiles) {
@@ -28,7 +38,13 @@ export function historyFor(chat, end, count, draft = false, mode) {
     const recent = recentText(chat, end, limit, mode);
     let remaining = 60000;
     for (let i = recent.length - 1; i >= 0; i--) {
-        if (recent[i].text.length > remaining) return recent.slice(i + 1);
+        if (recent[i].text.length > remaining) {
+            if (remaining < 240) return recent.slice(i + 1);
+            const marker = '\n[… excerpt shortened …]\n';
+            const left = Math.floor((remaining - marker.length) / 2);
+            recent[i].text = recent[i].text.slice(0, left) + marker + recent[i].text.slice(left + marker.length - remaining);
+            return recent.slice(i);
+        }
         remaining -= recent[i].text.length;
     }
     return recent;

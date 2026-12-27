@@ -4,19 +4,19 @@ A SillyTavern extension for keeping characters, places and trackers consistent a
 
 ## Install
 
-1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 26 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
+1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 31 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
 3. Check **Keep companion on across chats** to enable it everywhere, or **Enable the companion for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.8.2 adds **HUD only** and includes v0.8.1’s per-character defaults. Both are opt-in. Existing chats retain their settings.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.9.0 adds editable trackers, a minute-precise story clock, custom trackers, saved HUD setups, profile transfer and two independent visual tools. Existing messages and legacy pose records remain readable.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
 
 ## Use trackers without the codex
 
 1. Enable the companion and check **HUD only** in its extension menu. The floating HUD opens automatically.
-2. In **Setup**, select trackers, writing assistants or Pose Visuals. With no tools selected, the companion makes no update requests. **Update** reads the latest reply. Automatic updates and catch-up use the same schedule, connection profile, history limits and lorebook access as usual.
-3. Leave **Use saved details in story replies** on to share selected tracker details. Assistant ideas and Pose Visuals stay out of story prompts and later updates. **HUD history → Story context** previews what the companion sends. Use **History** to review or revert individual changes.
+2. In **Setup**, select trackers, writing assistants or visuals. With no tools selected, the companion makes no update requests. **Update** reads the latest reply. Automatic updates and catch-up use the same schedule, connection profile, history limits and lorebook access as usual.
+3. Leave **Use saved details in story replies** on to share selected tracker details. Assistant ideas and both visual tools stay out of story prompts and later updates. **HUD history → Story context** previews what the companion sends. Use **History** to review or revert individual changes.
 
 HUD only asks the AI for the selected HUD fields. It skips character and location profiles, codex scene notes, A-Life, Nemesis and News. The World Activity tracker can still suggest background events if selected. Existing profiles, edits, pins and simulation records remain saved. Turn off **HUD only** to resume the codex and restore your previous HUD visibility setting. Catch-up in full mode can fill missing codex records from the time you used HUD only.
 
@@ -36,20 +36,26 @@ Mode changes affect new requests. Existing records stay in place. Select **Updat
 1. Choose **Chat history & lorebooks** and **AI connections** first. Catch-up uses the same permissions and connection as ordinary updates.
 2. Open **Catch up on earlier replies** and choose 1, 5, 10, 25 or all remaining replies. Check the request count before starting. **Each missing reply uses one AI request and may cost money.**
 3. The companion processes the active timeline from oldest to newest, saving each result on its own message and swipe. It skips the initial greeting, system messages, OOC exchanges, user directions and replies with a valid saved update. Gaps from a less frequent schedule are eligible too.
-4. **Stop after this reply** finishes the current request. Start again to process the remaining gaps. Changing chats, editing messages or changing swipes can interrupt a batch. Failed requests leave completed replies intact. A truncated AI response stops the batch before saving that reply.
+4. **Stop after this reply** finishes the current request. Start again to process the remaining gaps. Changing chats, editing messages or changing swipes can interrupt a batch. Failed requests leave completed replies intact. A truncated response or a missing HUD report stops catch-up at that message. **Retry message** targets the failed reply while it remains unchanged. Restart catch-up to continue the batch. Retrying can incur another charge. A failed or truncated refresh leaves the previous record in place.
+
+## Manage profiles
+
+- **Codex → Manage → Export profiles** downloads the visible characters and locations in WBU JSON format. **Import profiles** previews the count and adds new names at the current message. It skips duplicate names, aliases, ignored entries and invalid profiles. Deleting that message removes the import. A file can contain up to 1,000 characters and 1,000 locations, with a 25 MB file limit.
+- **Export lorebook** downloads a separate World Info JSON file. Import it through SillyTavern’s World Info menu. It uses names, aliases and location keys as triggers. Both exports contain Workbench details and leave out suggested simulation moves, locks, settings and chat history. Review profiles for sensitive information before sharing a file.
+- **Ignore** hides a profile and skips matching updates for this chat. Add names ahead of time in **Manage**. Select **×** beside a name to reveal previously stored entries. This list only filters profiles. Mentions in scene notes, other profiles, chat history and lorebooks can still reach the AI. The ignored list stays with the chat.
 
 ## Review and correct the codex
 
 - **Codex → Characters or Locations → Edit** has a **Lock** checkbox beside each editable field. Lock an existing field without retyping it, or edit a value to lock it automatically. Uncheck Lock and save to let later observations change the value. A locked blank stays blank.
 - **Merge duplicate** starts from the profile you want to keep. Select a duplicate, review the combined details and choose between any conflicting values. The other name becomes an alias or location trigger. A future update under that name goes to the kept profile. The kept profile’s pin takes priority if both are pinned.
 - **Codex → History** shows before and after values for AI updates on the selected timeline, including active HUD and simulation fields. Select a message and choose **Revert** on a field. This writes a one-time correction at the current message, so later updates can change it again. Unlock protected fields first. A new profile can also be removed as a whole. Rewinding past a correction or merge restores the earlier state.
-- Each reply and swipe has one AI record. Repeating an update replaces that record. History compares the saved update with earlier records using the currently enabled tools. It excludes manual changes on the same message.
+- Each reply and swipe can hold a full update and a separate HUD-only report. History includes standalone reports even if you turn the panel off. Repeating a successful update replaces the record for that mode. History compares the saved update with earlier records using the currently enabled tools. It excludes manual changes on the same message.
 
 ## Limit story context
 
 Under **Use saved details in story replies**, set **Story context budget** to a token limit. Zero keeps the existing per-profile and relevance limits without adding an overall cap. Open **Codex → Story context** to see the actual notes, count and any trimming. The companion measures the wrapped text using SillyTavern’s tokenizer when available. If counting fails, it uses a conservative UTF-8 byte estimate and labels it in the preview.
 
-The companion keeps whole blocks in priority order, starting with scene details and trackers. A very low limit can leave the prompt empty. The limit applies only to the companion’s contribution to the story prompt. It leaves full saved profiles, draft requests, background updates and other parts of your preset unchanged.
+When the full prompt is too large, the companion tries individual tracker values first. Health, time, hunger and thirst come before large inventories. Oversized blocks can be skipped to fit smaller ones. A very low limit can leave the prompt empty. The limit applies only to the companion’s contribution to the story prompt. It leaves full saved profiles, draft requests, background updates and other parts of your preset unchanged.
 
 ## Rewinding a story
 
@@ -108,6 +114,19 @@ For example, to create a shopkeeper who fits a city in your lorebook, leave **Ch
 
 Both tasks use relevant codex notes. **Use saved details in story replies** controls the other direction. Turn it on to give the story AI continuity notes, or off to keep the companion for your own reference.
 
+## Edit the clock and trackers
+
+1. Select **Setup → Time**. An update asks the model for the current story time in hours and minutes. The HUD displays `6:02 AM` or `6:02 PM`. Noon, midnight and 24-hour times are converted automatically. The clock follows the story. If no exact time is established, the model estimates one from the scene. A vague follow-up keeps the previous clock when available.
+2. Use **Trackers → Edit values** to set an exact time, enter health percentages, edit inventory one item per line, or correct other tracker values. These corrections follow the current message and swipe. They require no AI call. The next update can advance them.
+3. Check the change indicators to see what moved since the previous report. **Show brief update notifications** in Extensions controls the short list of changed profiles and trackers. Catch-up uses its progress counter.
+
+## Customize the HUD
+
+- **Setup → Manage trackers** lets you move selected trackers up or down. **Show** controls visibility. **Guide** shares a value with the story AI when **Use saved details in story replies** is on. Selected trackers remain available to the update model even when Guide is off. Uncheck the tool in Setup to stop tracking it. Your chat text, selected lorebooks or independent profile details can still mention the same facts.
+- **+ Custom tracker** adds a named text value. Try “Mana” with the instruction “Track available mana out of 30. Subtract only confirmed spell costs.” Save it, then update or enter a starting value. Custom instructions go to the update model. Each setup supports up to 30 custom trackers.
+- **Setup → Appearance** changes width, text size, opacity, visible sections and notifications. Setup stays accessible even if both report tabs are hidden.
+- **Setup → Saved setups** saves, loads or deletes named combinations of tools, custom instructions, Show and Guide choices, ordering and appearance. These are available across chats. Loading a setup leaves the story, global sharing switch, connection profiles and lorebook permissions alone.
+
 ## Floating HUD
 
 1. Enable **HUD only** or check **Show the floating HUD** alongside the codex. Click **Configure HUD**.
@@ -131,13 +150,17 @@ Drag the title bar to move the HUD or focus the handle and use the arrow keys. M
 | Scene | Chapter, objective, location, date, time, weather, characters in scene and subtext |
 | Survival & condition | Day count, health, hunger, thirst, physical state, internal state, temporary ailments and pregnancy |
 | Equipment & world | Equipped / attire, currency, held items, inventory and world activity |
-| Visuals | Pose Visuals |
+| Visuals | Pose Visuals, 👁️HTML In World Objects👁️ |
 
-The codex continues to record scene details for character and location continuity even with no HUD tools selected. Health shows bars when the model supplies percentages. Pose Visuals draws up to six figures using ten predefined poses. World Activity can suggest background events even with A-Life off. When simulation is on, the model is asked to keep those possibilities consistent with the simulated world.
+The codex continues to record scene details for character and location continuity even with no HUD tools selected. Health shows bars when the model supplies percentages. World Activity can suggest background events even with A-Life off. When simulation is on, the model is asked to keep those possibilities consistent with the simulated world.
 
-**Writing assistants** include Plot Director, Brainstormer, Plot Threads Tracker, Trope Spotter and Chaos Suggester. Their output and Pose Visuals stay in the HUD. The companion never adds them to the story prompt, drafts or later updates. Plot Threads Tracker checks for unresolved threads in the available story excerpts and codex each time. To use a pitch, copy it into your own direction.
+**Setup → Visuals** has two independent choices. **Pose Visuals** asks the update model for a 200 × 200 SVG drawing of the scene using colored stick figures. Older pose lists still render. **👁️HTML In World Objects👁️** asks for compact in-world notes, texts, screens, receipts, menus and similar objects when present. It accepts up to three cards of 1,200 characters each. Both visuals appear under Trackers and rewind with the chat. The renderer rebuilds allowed shapes, text and styles in isolated panels, including simple class animations. Scripts, external media, links and embedded frames are excluded. Complex layouts may be simplified.
 
-**Use saved details in story replies** is on by default. Enabled trackers guide the next story reply. Health contributes the character’s condition and percentage, while its progress bar is purely visual. Subtext and internal state guide behavior without giving characters extra knowledge. World Activity supplies possible background events that remain unconfirmed until established in the story. Turn sharing off to use the companion for reference only. Open **Codex → Story context** to inspect the exact notes for the next reply.
+Visuals use the existing update request and can increase output tokens. The model should return JSON followed by the requested raw blocks. Some models or strict JSON-only providers may omit those blocks. The extension also recognizes HTML strings in the corresponding JSON fields.
+
+**Writing assistants** include Plot Director, Brainstormer, Plot Threads Tracker, Trope Spotter and Chaos Suggester. Their output and both visual tools stay in the HUD. The companion never adds them to the story prompt, drafts or later updates. Plot Threads Tracker checks for unresolved threads in the available story excerpts and codex each time. To use a pitch, copy it into your own direction.
+
+**Use saved details in story replies** is on by default. Enabled trackers with Guide checked can influence the next story reply. Health contributes the character’s condition and percentage, while its progress bar is purely visual. The prompt asks the model to keep private knowledge separate by character. Check its results, especially when secrets or mistaken beliefs matter. World Activity supplies possible background events that remain unconfirmed until established in the story. Turn sharing off to use the companion for reference only. Open **Codex → Story context** to inspect the exact notes for the next reply.
 
 With the codex active, one request updates the HUD and codex together. It shares the update schedule, connection profile, history and lorebook settings. Additional tools can increase token costs. Turn off matching blocks in the WBU preset if you want to avoid duplicate output in the story.
 
@@ -155,7 +178,7 @@ Under **AI connections**, choose a SillyTavern Connection Manager profile for ea
 
 Under **Chat history & lorebooks**, set history and lore access separately for updates and drafts. The two draft types share these source settings. All requests include relevant codex notes. The **Use saved details in story replies** switch independently controls what goes back to the story model.
 
-- **History** ranges from the latest story reply alone for updates, or off for drafts, up to 100 eligible messages. The most recent messages take priority within a 60,000-character budget, with up to 5,000 characters per message. Drafts also include your brief.
+- **History** ranges from the latest story reply alone for updates, or off for drafts, up to 100 eligible messages. The most recent messages take priority within a 60,000-character budget, with the opening and ending preserved when a message must be shortened. Drafts also include your brief.
 - **Keyword matches** includes constant entries and entries whose literal World Info keys match the selected messages or writing brief. It respects explicit case, whole-word and secondary-key conditions. This is a local lookup, with no regex execution, probability rolls or recursive activation.
 - **Any enabled entry** also allows entries without matching keywords. Matches come first, followed by constants and other enabled entries. Within each group, higher ordering values come first.
 - **Choose lorebooks** appears when either lore option is on. Check one or more books for this chat. Both tasks draw from the same selection when enabled. Choose **Refresh list** after creating or renaming a book. Disabled entries are skipped. Up to 24 entries can contribute up to 3,000 characters each, capped at 12,000 characters of lore text per request.
@@ -199,11 +222,11 @@ The model develops these during codex updates. Simulated possibilities are label
 
 ## Model calls and storage
 
-Cross-chat activation, character defaults, AI connection preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Renaming a chat can reset its source selection. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
+Cross-chat activation, character defaults, AI connection preferences and per-chat source selections live in your SillyTavern extension settings. Book contents are not copied into settings. Lorebook choices follow chat renames on hosts that emit the chat rename event. Group selections stay with the group chat as speakers change. Verify selections when upgrading older groups that previously saved settings against a speaker. Calls can incur charges. The tracker skips greetings on receipt, hidden messages, explicit OOC exchanges and WBU writing-assistant blocks. It can use scene details from simple and fancy Director's Notes. Check model-written entries for mistakes.
 
 Full updates are stored in `message.extra.wbu_codex` and the current swipe. Standalone reports use `message.extra.wbu_hud` on the corresponding message and swipe. Refreshing the HUD alone leaves the codex record intact. The extension rebuilds from matching reply text after edits, swipes and deletions. **Update** can refresh the latest edited reply. Manual changes are stored in `message.extra.wbu_director` and the active swipe. Starting entries and per-chat switches live in `chatMetadata.wbu_codex`. The extension leaves character cards, World Info and preset files untouched.
 
-If an update fails, check the status above the chat box, verify your connection supports JSON replies and try **Update** again. A missing profile must be reselected.
+If an update fails, check the status above the chat box, verify your connection supports JSON replies and use **Retry**. A missing connection profile must be reselected. The companion rolls back message changes when SillyTavern reports a save failure to it. Some versions report server errors only in SillyTavern. If you see a host save error, check your connection and verify the chat saved before closing it.
 
 ## Development
 

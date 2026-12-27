@@ -1,5 +1,5 @@
 import { differences } from './continuity.js';
-import { hudKeys, hudPreferences } from './hudData.js';
+import { hudKeys, hudPreferences, hudConfiguration, toolName, ASSISTANTS, VISUALS } from './hudData.js';
 import { historyFor, loreFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
 import { activeRecord, applyDirector, makeStored, readTrackerReply, recentText, replayWorld, storedUpdate, trackerText } from './core.js';
 import { buildDraftRequest, buildTrackerRequest, buildWorldPrompt, budgetedPrompt } from './prompt.js';
@@ -14,6 +14,14 @@ export function chatSettings(context, keepEnabled = false) {
     const saved = context.chatMetadata?.wbu_codex ?? {};
     const options = { ...DEFAULTS, ...saved, ...hudPreferences(saved) };
     delete options.hudSetup;
+    if (saved.hudConfig) options.hudConfig = hudConfiguration(saved);
+    if (saved.ignored) {
+        options.ignored = {};
+        for (const kind of ['npcs', 'locations']) {
+            const names = saved.ignored[kind];
+            options.ignored[kind] = Array.isArray(names) ? names.filter(n => typeof n === 'string' && n.trim()) : [];
+        }
+    }
     options.hudOnly = saved.hudOnly === true;
     if (options.mode !== 'roleplay') options.mode = 'director';
     options.tokenBudget = Math.min(100000, Math.max(0, Math.floor(Number(options.tokenBudget) || 0)));
@@ -66,7 +74,7 @@ async function saveRecord(ctx, message, key, record) {
         extra[key] = record;
     }
     try {
-        await ctx.saveChat();
+        if (await ctx.saveChat() === false) throw new Error('Chat save failed.');
     } catch (error) {
         for (const [extra, prior] of previous) {
             if (extra[key] !== record) continue;
@@ -77,12 +85,20 @@ async function saveRecord(ctx, message, key, record) {
     }
 }
 
-export function createTracker({ getContext, getOptions = chatSettings, getProfile, getSources = () => SOURCE_DEFAULTS, loadBook, setPrompt, render }) {
-    const cache = {};
+export function createTracker({ getContext, getOptions = chatSettings, getProfile, getSources = () => SOURCE_DEFAULTS, loadBook, setPrompt, render, notify }) {
+    const cache = { replaceRecords: true };
     let epoch = 0;
     let pending = null;
     let status = '';
-    let timer;
+    const timers = new Map();
+    let retry;
+    function retryIndex() {
+        if (!retry) return;
+        const ctx = getContext();
+        const message = ctx.chat[retry.index];
+        if (retry.chatId === sourceKey(ctx) && message === retry.message &&
+            message.mes === retry.text && message.swipe_id === retry.swipeId) return retry.index;
+    }
     let batch;
     let revision = 0;
     let budgetCache;
@@ -128,7 +144,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
             if (patch.changes?.length) next.changes = [...(before?.changes ?? []), ...patch.changes];
             ctx.chatMetadata.wbu_codex = next;
             try {
-                await (ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat());
+                if (await (ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat()) === false) throw new Error('Settings save failed.');
             } catch (error) {
                 if (ctx.chatMetadata.wbu_codex === next) ctx.chatMetadata.wbu_codex = before;
                 throw error;
@@ -156,7 +172,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
 
     // Do not inject a stale or unlimited prompt while an asynchronous
     // tokenizer is running. Generation waits for the matching calculation.
-    function publish(end = getContext().chat.length - 1, measureAgain = false) {
+    function publish(end = getContext().chat.length - 1, measureAgain = false, latest) {
         const id = ++revision;
         const ctx = getContext();
         const options = getOptions(ctx);
@@ -167,7 +183,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         };
         if (!options.enabled || !options.inject) return send({ text: '' });
         const mentions = recentText(ctx.chat, end, 2, options.mode).map(m => m.text).join('\n');
-        const { world } = compute(end);
+        const { world } = latest ?? compute(end);
         const full = buildWorldPrompt(world, mentions, options);
         if (!options.tokenBudget || !full) return send({ text: full });
         if (!measureAgain && budgetCache?.full === full && budgetCache.limit === options.tokenBudget) {
@@ -184,20 +200,23 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
     }
 
     function refresh() {
-        publish();
-        renderState();
-    }
-
-    function renderState() {
         const options = getOptions(getContext());
         const latest = options.enabled ? compute() : null;
-        render(options, latest?.world ?? null, status, Boolean(pending), latest?.lastTracked ?? -1, batch);
+        publish(undefined, false, latest);
+        renderState(options, latest);
+    }
+
+    function renderState(options = getOptions(getContext()), latest = options.enabled ? compute() : null) {
+        render(options, latest?.world ?? null, status, Boolean(pending), latest?.lastTracked ?? -1, batch,
+            latest?.priorHud, latest?.lastHud, retryIndex(), latest?.missing.length);
     }
 
     function reset() {
         epoch++;
         batch = budgetCache = null;
-        clearTimeout(timer);
+        for (const timer of timers.values()) clearTimeout(timer);
+        timers.clear();
+        retry = null;
         pending = null;
         status = '';
         cache.current = null;
@@ -232,6 +251,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         const options = getOptions(ctx);
         if (!options.enabled) return;
         const chat = ctx.chat;
+        index ??= retryIndex();
         if (index === undefined) {
             index = chat.length - 1;
             while (index >= 0 && (chat[index].is_user || !trackerText(chat, index))) index--;
@@ -259,41 +279,71 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
                 && message.mes === text && message.swipe_id === swipeId
                 && JSON.stringify(historyFor(now.chat, index, sources.updateHistory, false, options.mode)) === JSON.stringify(recent);
         }
-        const profile = getProfile('update');
-        const lore = sources.updateLore === 'off' ? undefined
-            : await loreFor(sources.updateLore, sources.books, recent, '', loadBook);
-        if (!current() || !unchanged()) return;
-        const messages = buildTrackerRequest(compute(index, index).world, recent, options, lore);
-        const { update, truncated } = await request(ctx, messages, options, profile);
-        if (!current() || !unchanged()) return;
-        if (catchingUp && truncated) return 'Incomplete reply. Resume to retry this message.';
-        const record = makeStored(message, update);
-        const key = options.hudOnly ? 'wbu_hud' : 'wbu_codex';
-        await saveRecord(getContext(), message, key, record);
-        if (truncated) return 'Partial reply saved. Retry for a full update.';
-        if (hudKeys(options).length && !update.hud) return 'Codex updated. The model omitted the HUD. Retry Update.';
-        return 'Updated';
+        const attempt = { index, message, chatId, text, swipeId };
+        try {
+            return await processReply();
+        } catch (error) {
+            if (current() && unchanged()) retry = attempt;
+            throw error;
+        }
+
+        async function processReply() {
+            const profile = getProfile('update');
+            const lore = sources.updateLore === 'off' ? undefined
+                : await loreFor(sources.updateLore, sources.books, recent, '', loadBook);
+            if (!current() || !unchanged()) return;
+            const before = compute(index, index).world;
+            const messages = buildTrackerRequest(before, recent, options, lore);
+            const { update, truncated } = await request(ctx, messages, options, profile);
+            if (!current() || !unchanged()) return;
+            const existing = storedUpdate(message, options);
+            const missingHud = hudKeys(options).length && !update.hud;
+            const missingTime = hudKeys(options).includes('time') && !update.hud?.time;
+            const empty = !update.hud && !update.scene && !update.alife && !update.npcs?.length && !update.locations?.length && !update.news?.length;
+            if (truncated || (missingHud && (catchingUp || existing)) || (missingTime && existing?.hud?.time) || (empty && existing)) {
+                retry = attempt;
+                const reason = truncated ? 'Incomplete reply.' : missingHud ? 'The model omitted the HUD.'
+                    : missingTime ? 'No exact clock returned.' : 'Empty update.';
+                return reason + ' Retry message ' + (index + 1) + '.';
+            }
+            const record = makeStored(message, update);
+            const key = options.hudOnly ? 'wbu_hud' : 'wbu_codex';
+            await saveRecord(getContext(), message, key, record);
+            if (!current() || !unchanged()) return;
+            if (retry?.index === index) retry = null;
+            if (notify && !catchingUp && options.hudConfig?.notify !== false) {
+                const changes = differences(before, compute(index).world, options);
+                const labels = new Set(changes.filter(c => c.kind === 'npcs' || c.kind === 'locations').map(c => c.name));
+                for (const { kind, field } of changes) {
+                    if (kind === 'hud' && !ASSISTANTS.includes(field) && !VISUALS.includes(field)
+                        && !options.hudConfig?.hidden?.includes(field)) labels.add(toolName(field, options));
+                }
+                if (labels.size) notify([...labels].slice(0, 4).join(' · ') + (labels.size > 4 ? ' +' + (labels.size - 4) : ''));
+            }
+            if (missingHud) {
+                retry = attempt;
+                return 'Codex updated. The model omitted the HUD. Retry Update.';
+            }
+            if (missingTime && !catchingUp) return 'No new clock reported. Set story time in Edit values.';
+            return 'Updated';
+        }
     }
 
     function timeline() {
-        const ctx = getContext();
-        const { chat } = ctx;
-        const options = getOptions(ctx);
-        const history = [], missing = [];
-        for (let i = 0; i < chat.length; i++) {
-            const message = chat[i];
-            if (!message || message.is_user || !trackerText(chat, i)) continue;
-            if (storedUpdate(message, options)) history.push({ index: i, swipe: message.swipes?.length > 1 ? (message.swipe_id ?? 0) + 1 : 0 });
-            // SillyTavern's first assistant message is the greeting.
-            else if (i > 0) missing.push(i);
-        }
-        return { history: history.reverse(), missing };
+        const { chat } = getContext();
+        const { history, missing } = compute();
+        return { history: history.map(index => {
+            const message = chat[index];
+            return { index, swipe: message.swipes?.length > 1 ? (message.swipe_id ?? 0) + 1 : 0 };
+        }).reverse(), missing: [...missing] };
     }
 
     function historyAt(index) {
         const ctx = getContext();
-        const options = getOptions(ctx);
-        if (!storedUpdate(ctx.chat[index], options)) return [];
+        const options = { ...getOptions(ctx) };
+        if (!compute().history.includes(index)) return [];
+        // Inspect a standalone report even if returning to the codex hid the panel.
+        if (activeRecord(ctx.chat[index], 'wbu_hud')) options.hud = true;
         const before = replayWorld(ctx.chat, { end: index - 1, options, pins: options.pins, edits: options.edits });
         const after = replayWorld(ctx.chat, { end: index, options, pins: options.pins, edits: options.edits, skipDirectorAt: index });
         return differences(before.world, after.world, options);
@@ -329,7 +379,7 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
                 if (!current() || !valid()) return 'Chat changed. Catch-up stopped.';
                 refresh();
             }
-            return (job.stop ? 'Stopped · ' : 'Caught up · ') + job.done + ' of ' + job.total + ' replies saved.';
+            return (job.stop ? 'Stopped · ' : 'Caught up · ') + job.done + ' of ' + job.total + ' replies processed.';
         });
     }
 
@@ -348,17 +398,18 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         const token = epoch;
         if (type === 'first_message' || !getOptions(ctx).enabled || !message || message.is_user) return;
         const chatId = sourceKey(ctx);
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
-            if (pending) await pending;
+        clearTimeout(timers.get(index));
+        timers.set(index, setTimeout(async () => {
+            timers.delete(index);
+            while (pending && token === epoch) await pending;
             const now = getContext();
             const options = getOptions(now);
             if (token !== epoch || sourceKey(now) !== chatId || !options.enabled || !options.frequency || now.chat[index] !== message
                 || (options.hudOnly && !hudKeys(options).length)
-                || index !== now.chat.length - 1 || storedUpdate(message, options) || !trackerText(now.chat, index)) return;
-            const { lastTracked, repliesSince } = compute();
+                || (index !== now.chat.length - 1 && !now.groupId) || storedUpdate(message, options) || !trackerText(now.chat, index)) return;
+            const { lastTracked, repliesSince } = compute(index);
             if (lastTracked < 0 || repliesSince >= options.frequency) await update(index);
-        }, 50);
+        }, 50));
     }
 
     async function intercept(_chat, _size, _abort, type) {

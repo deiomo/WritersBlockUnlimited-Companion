@@ -1,15 +1,15 @@
 import { chatSettings } from './tracker.js';
-import { connectionFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
+import { connectionFor, sourceKey, renamedKeys, SOURCE_DEFAULTS } from './context.js';
 
 const INHERIT = '__wbu_inherit__';
 const KEY = 'wbu_codex';
 
 // Only explicit preferences cross the chat boundary. Never copy a chat's
 // director edits, pins, timeline records, pause flag or arbitrary metadata.
-const chatFields = ['enabled', 'mode', 'frequency', 'inject', 'tokenBudget', 'hudOnly', 'hud', 'hudTheme', 'hudTools', 'alife', 'nemesis', 'news'];
+const chatFields = ['enabled', 'mode', 'frequency', 'inject', 'tokenBudget', 'hudOnly', 'hud', 'hudTheme', 'hudTools', 'hudConfig', 'alife', 'nemesis', 'news'];
 const sourceFields = Object.keys(SOURCE_DEFAULTS);
 const loreFields = ['books', 'updateLore', 'draftLore'];
-const pick = (obj, keys) => structuredClone(Object.fromEntries(keys.map(key => [key, obj[key]])));
+const pick = (obj, keys) => structuredClone(Object.fromEntries(keys.filter(key => obj[key] !== undefined).map(key => [key, obj[key]])));
 
 // A numeric character index can change when another card is added or removed.
 function cardKey(avatar) {
@@ -57,7 +57,26 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
     const profiles = () => settings.connectionManager?.profiles ?? [];
     const values = () => settings[KEY] ?? {};
     const getProfile = task => connectionFor(task, values(), profiles());
-    const getSources = () => ({ ...SOURCE_DEFAULTS, ...values().sources?.[sourceKey(getContext())] });
+    function localSources(ctx) {
+        const saved = values().sources?.[sourceKey(ctx)];
+        const id = ctx.chatMetadata?.integrity;
+        return saved?.chatIntegrity && id && saved.chatIntegrity !== id ? undefined : saved;
+    }
+    function getSources() {
+        const saved = localSources(getContext());
+        return { ...SOURCE_DEFAULTS, ...pick(saved ?? {}, sourceFields) };
+    }
+    function moveChat(event) {
+        const [oldKey, newKey] = renamedKeys(event);
+        const sources = { ...values().sources };
+        if (!oldKey || oldKey === newKey || !sources[oldKey]) return;
+        sources[newKey] = sources[oldKey];
+        delete sources[oldKey];
+        settings[KEY] = { ...values(), sources };
+        save();
+        if (root) chatChanged();
+        reset?.();
+    }
     let root;
     let bookRequest = 0;
     let bookRows = [];
@@ -121,14 +140,15 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
         const metadata = ctx.chatMetadata;
         if (!saved || !metadata || metadata.tainted || ctx.chat.length > 1 || ctx.chat[0]?.is_user) return false;
         const id = sourceKey(ctx);
-        if (Object.hasOwn(metadata, KEY) || Object.hasOwn(values().sources ?? {}, id)) return false;
+        if (Object.hasOwn(metadata, KEY) || localSources(ctx)) return false;
         const copy = pick(saved.chat, chatFields);
         copy.hudOnly = saved.chat.hudOnly === true;
         const sources = pick(saved.sources, sourceFields);
+        if (metadata.integrity) sources.chatIntegrity = metadata.integrity;
         metadata[KEY] = copy;
         settings[KEY] = { ...values(), sources: { ...values().sources, [id]: sources } };
         try {
-            await (ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat());
+            if (await (ctx.saveMetadata ? ctx.saveMetadata() : ctx.saveChat()) === false) throw new Error('Settings save failed.');
         } catch (error) {
             if (metadata[KEY] === copy) delete metadata[KEY];
             if (values().sources?.[id] === sources) {
@@ -164,7 +184,7 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
     function saveSources(patch) {
         const ctx = getContext();
         if (!ctx.getCurrentChatId()) return;
-        const sources = { ...values().sources, [sourceKey(ctx)]: { ...getSources(), ...patch } };
+        const sources = { ...values().sources, [sourceKey(ctx)]: { ...getSources(), ...patch, chatIntegrity: ctx.chatMetadata?.integrity } };
         settings[KEY] = { ...values(), sources };
         rememberChanges(patch, 'sources');
         save();
@@ -353,5 +373,5 @@ export function createSettings({ getContext, settings, save, listBooks, reset })
         sync();
         loadIfOpen();
     }
-    return { bind, sync, chatChanged, getProfile, getSources, remember, rememberChanges, inherit, moveCard };
+    return { bind, sync, chatChanged, getProfile, getSources, remember, rememberChanges, inherit, moveCard, moveChat };
 }

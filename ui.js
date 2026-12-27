@@ -2,7 +2,10 @@ import { fieldsFor, relatedNotes } from './prompt.js';
 import { nameKey } from './text.js';
 import { PROFILES, LABELS, LISTS, SCALES, SIMULATION, formText, profileNames, profileText } from './profiles.js';
 import { editProfile, locksFor, mergePlan } from './continuity.js';
-import { LABELS as HUD_LABELS } from './hudData.js';
+import { drawVisuals } from './visuals.js';
+import { drawPoses } from './poses.js';
+import { profileFile, worldInfoFile, importPlan, download } from './library.js';
+import { LABELS as HUD_LABELS, toolName, clockTime } from './hudData.js';
 import { normalizeProfile, overrideKey, MANUAL_LIST_LIMIT, MANUAL_NOTES_LIMIT } from './core.js';
 
 function el(tag, className = '', text = '') {
@@ -19,7 +22,7 @@ function button(label, action, className = '') {
     return node;
 }
 
-export function renderBar(world, status, busy, open, update, hudOnly) {
+export function renderBar(world, status, busy, open, update, hudOnly, retry, options) {
     let bar = document.getElementById('wbu-bar');
     if (!world) return bar?.remove();
     if (!bar) {
@@ -28,11 +31,13 @@ export function renderBar(world, status, busy, open, update, hudOnly) {
         document.getElementById('form_sheld')?.prepend(bar);
     }
     const scene = hudOnly ? world.hud : world.scene;
-    const where = [scene?.chapter, scene?.location, scene?.time].filter(Boolean).join(' · ');
+    const visible = key => !(options.hudConfig?.hidden ?? []).includes(key);
+    const where = [visible('chapter') && scene?.chapter, visible('location') && scene?.location,
+        visible('time') && (world.hud?.time || clockTime(scene?.time))].filter(Boolean).join(' · ');
     const summary = el('span', 'wbu-summary', where || (hudOnly ? 'HUD only'
         : world.npcs.length + ' characters · ' + world.locations.length + ' locations'));
     summary.title = summary.textContent;
-    const refresh = button('Update', update);
+    const refresh = button(retry == null ? 'Update' : 'Retry #' + (retry + 1), update);
     refresh.disabled = busy;
     bar.replaceChildren(button(hudOnly ? 'HUD history' : 'Codex', open, 'wbu-primary'), summary, el('small', '', status), refresh);
 }
@@ -169,7 +174,7 @@ function editor(pane, { kind, entry, options, draft, save, cancel }) {
     pane.scrollTop = 0;
 }
 
-export function openCodex({ getWorld, getOptions, change, draft, getPreview, timeline, historyAt }) {
+export function openCodex({ getWorld, getOptions, change, configure, draft, getPreview, timeline, historyAt }) {
     const hudOnly = getOptions().hudOnly;
     const dialog = el('dialog');
     dialog.id = 'wbu-codex';
@@ -320,11 +325,17 @@ export function openCodex({ getWorld, getOptions, change, draft, getPreview, tim
             const title = name ? label(section) + ' · ' + name : ({ hud: 'HUD', scene: 'Scene', alife: 'A-Life' })[section];
             const caption = field === '$entry' ? (before ? 'Removed profile' : 'New profile')
                 : section === 'scene' ? HUD_LABELS[field] ?? label(field)
-                    : section === 'hud' ? HUD_LABELS[field] : label(field);
+                    : section === 'hud' ? toolName(field, options) : label(field);
             group.append(el('h4', '', title + ' · ' + caption));
             const previous = el('div', 'wbu-diff');
-            previous.append(el('small', '', 'Before'), el('div', '', display(before)),
-                el('small', '', 'After'), el('div', '', display(after)));
+            const showValue = value => {
+                if (section === 'hud' && value?.length) {
+                    if (field === 'poses') return Array.isArray(value) ? drawPoses(value) : drawVisuals(value, true);
+                    if (field === 'objects') return drawVisuals(value);
+                }
+                return el('div', '', display(value));
+            };
+            previous.append(el('small', '', 'Before'), showValue(before), el('small', '', 'After'), showValue(after));
             group.append(previous);
             const current = name ? world[section].find(e => nameKey(e.name) === nameKey(name)) : world[section];
             const locks = name && section !== 'news' ? locksFor(section, current, options) : {};
@@ -355,6 +366,74 @@ export function openCodex({ getWorld, getOptions, change, draft, getPreview, tim
                 group.append(undo);
             }
             pane.append(group);
+        }
+    }
+
+    function showLibrary(world, options) {
+        const actions = el('div', 'wbu-actions');
+        const file = el('input');
+        file.type = 'file';
+        file.accept = 'application/json,.json';
+        file.hidden = true;
+        const info = el('p');
+        info.setAttribute('role', 'status');
+        const load = button('Import profiles', () => file.click());
+        load.disabled = options.busy;
+        file.addEventListener('change', async () => {
+            const selected = file.files[0];
+            if (!selected) return;
+            file.value = '';
+            try {
+                if (selected.size > 25000000) throw new Error('Select a file under 25 MB.');
+                const data = JSON.parse(await selected.text());
+                if (!file.isConnected) return;
+                const { changes, skipped } = importPlan(data, world, options);
+                const summary = skipped + ' skipped due to duplicates, ignored names or invalid entries.';
+                if (!changes.length) {
+                    info.textContent = 'No new profiles. ' + summary;
+                    return;
+                }
+                const count = changes.length + (changes.length === 1 ? ' profile' : ' profiles');
+                if (!confirm('Add ' + count + ' to ' + options.position + '? ' + summary)) return;
+                load.disabled = true;
+                await change({ changes }, options.anchor);
+                const status = pane.querySelector('[role=status]');
+                if (status) status.textContent = count + ' imported. ' + summary;
+            } catch (error) {
+                info.textContent = error.message;
+                load.disabled = false;
+            }
+        });
+        actions.append(load, file,
+            button('Export profiles', () => download('WBU profiles', profileFile(world))),
+            button('Export lorebook', () => download('WBU World Info', worldInfoFile(world))));
+        pane.append(el('h3', '', 'Move profiles between chats'),
+            el('p', '', 'Export characters and locations to a WBU file, or download a lorebook for SillyTavern World Info. Imports only add new names to this message.'),
+            actions, info, el('h3', '', 'Ignored in this chat'),
+            el('p', '', 'Hide matching profiles and skip future updates for these names. Remove a name to show earlier entries again. Mentions in the story and lorebooks can still appear.'));
+        for (const category of ['npcs', 'locations']) {
+            const rows = options.ignored?.[category] ?? [];
+            const input = el('input', 'text_pole');
+            input.placeholder = category === 'npcs' ? 'Character name' : 'Location name';
+            input.setAttribute('aria-label', input.placeholder);
+            input.maxLength = 60;
+            const save = names => configure({ ignored: { ...options.ignored, [category]: names } });
+            const line = el('form', 'wbu-actions wbu-ignore');
+            const add = button('Ignore', () => {
+                if (nameKey(input.value) && !rows.some(n => nameKey(n) === nameKey(input.value))) save([...rows, input.value.trim()]);
+            });
+            add.disabled = options.busy;
+            line.addEventListener('submit', event => { event.preventDefault(); add.click(); });
+            line.append(input, add);
+            pane.append(el('h4', '', label(category)), line);
+            const list = el('div', 'wbu-actions');
+            for (const name of rows) {
+                const item = button(name + ' ×', () => save(rows.filter(n => n !== name)));
+                item.title = 'Stop ignoring ' + name;
+                item.disabled = options.busy;
+                list.append(item);
+            }
+            pane.append(list);
         }
     }
 
@@ -389,9 +468,15 @@ export function openCodex({ getWorld, getOptions, change, draft, getPreview, tim
         });
         history.setAttribute('aria-pressed', String(kind === 'history'));
         tabs.append(history, context);
+        if (!hudOnly) {
+            const manage = button('Manage', () => { kind = 'manage'; draw(); });
+            manage.setAttribute('aria-pressed', String(kind === 'manage'));
+            tabs.append(manage);
+        }
         pane.replaceChildren();
         pane.scrollTop = 0;
-        sidebar.hidden = ['alife', 'context', 'history'].includes(kind);
+        sidebar.hidden = ['alife', 'context', 'history', 'manage'].includes(kind);
+        if (kind === 'manage') return showLibrary(world, options);
         if (kind === 'history') {
             showHistory(world, options);
             return;
@@ -463,6 +548,13 @@ export function openCodex({ getWorld, getOptions, change, draft, getPreview, tim
             });
             actions.append(button('Edit', () => edit(entry)), copy);
             if (world[kind].length > 1) actions.append(button('Merge duplicate', () => merge(entry, world, options)));
+            const ignore = button('Ignore', () => {
+                if (!confirm('Hide ' + entry.name + ' and skip its profile in this chat? You can undo this in Manage.')) return;
+                const names = [...(options.ignored?.[kind] ?? []), entry.name];
+                configure({ ignored: { ...options.ignored, [kind]: names } });
+            });
+            ignore.disabled = options.busy;
+            actions.append(ignore);
             const edited = overrideKey(entry, options.edits?.[kind]);
             if (edited) {
                 actions.append(button('Undo edits', () => {

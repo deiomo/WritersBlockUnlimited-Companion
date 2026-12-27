@@ -123,25 +123,25 @@ test('tracking includes private context and possible activity with distinct guid
     assert.doesNotMatch(JSON.stringify(state), /visitor|secret fear|concealed/);
 });
 
-test('all selected tracker fields reach the story across every layout, except Pose Visuals', () => {
+test('all selected tracker fields reach the story across every layout, except visual tools', () => {
     for (const hudTheme of Object.keys(THEMES)) {
         const settings = { ...options, hudTheme };
         const hud = { ...hudSchema(settings), ...sample };
         const story = buildWorldPrompt({ ...createWorld(), hud }, '', settings);
         for (const key of hudKeys(settings)) {
-            if (ASSISTANTS.includes(key) || key === 'poses') continue;
+            if (ASSISTANTS.includes(key) || VISUALS.includes(key)) continue;
             const values = cleanHud(hud, settings);
             assert.ok(story.includes(JSON.stringify(values[key])), hudTheme + ' ' + key);
         }
     }
 });
 
-test('assistant and pose reports never return to the story, drafts, or later updates', () => {
-    const hud = { ...sample, poses: [{ name: 'Illustration only', pose: 'run' }] };
+test('assistant and visual reports never return to the story, drafts, or later updates', () => {
+    const hud = { ...sample, objects: ['<div>Display only</div>'], poses: [{ name: 'Illustration only', pose: 'run' }] };
     const world = { ...createWorld(), hud };
     const settings = { ...options, plotInfluence: true, alife: true, nemesis: true, news: true };
     const reference = { ...createWorld(), hud: Object.fromEntries(Object.entries(hud)
-        .filter(([key]) => ![...ASSISTANTS, 'poses'].includes(key))) };
+        .filter(([key]) => ![...ASSISTANTS, ...VISUALS].includes(key))) };
     const requests = w => [
         buildWorldPrompt(w, '', settings),
         buildTrackerRequest(w, [], settings),
@@ -149,7 +149,7 @@ test('assistant and pose reports never return to the story, drafts, or later upd
         buildDraftRequest('locations', 'Vault', w, settings),
     ];
     assert.deepEqual(requests(world), requests(reference));
-    const displayOnly = { ...settings, hudTheme: 'midnight', hudTools: [...ASSISTANTS, 'poses'] };
+    const displayOnly = { ...settings, hudTheme: 'midnight', hudTools: [...ASSISTANTS, ...VISUALS] };
     assert.equal(buildWorldPrompt(world, '', displayOnly), '');
     assert.equal(buildWorldPrompt(world, '', { ...settings, hud: false }), '');
 });

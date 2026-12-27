@@ -29,7 +29,7 @@ export function replayMessages(chat, last, { cache, settings, metadata, create, 
         while (same < limit) {
             const message = chat[same];
             const saved = previous.inputs[same];
-            if (saved.text !== message?.mes || saved.role !== role(message) || saved.extra !== metadata(message, same)) break;
+            if (saved.text !== message?.mes || saved.role !== role(message) || saved.extra !== metadata(message, same, saved.extra)) break;
             same++;
         }
         if (same === length && same === previous.inputs.length) return previous.result;

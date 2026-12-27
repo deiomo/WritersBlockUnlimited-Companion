@@ -1,7 +1,8 @@
 // Adapted from VOHAD and Momentum Companion world trackers.
 import { nameKey, hashString, isSystemMessage } from './text.js';
 import { LISTS, SCALES, SIMULATION, profileFields, profileNames } from './profiles.js';
-import { cleanHud } from './hudData.js';
+import { cleanHud, clockTime, hudKeys } from './hudData.js';
+import { readVisuals, VISUALS } from './visuals.js';
 import { replayMessages } from './replay.js';
 
 export const SCENE_FIELDS = ['chapter', 'region', 'location', 'date', 'time', 'weather', 'npcs'];
@@ -159,6 +160,15 @@ function asArray(value) {
     return value && typeof value === 'object' ? [value] : [];
 }
 
+export function triggers(entry) {
+    return [...new Set([...profileNames(entry), ...(entry.keys ?? '').split(',').map(key => key.trim()).filter(Boolean)])];
+}
+
+export function ignored(kind, entry, options) {
+    const names = options.ignored?.[kind];
+    return Array.isArray(names) && names.length && triggers(entry).some(name => names.some(item => norm(item) === norm(name)));
+}
+
 /** Turns any AI-shaped update into the one shape the trackers use. */
 export function normalizeUpdate(raw, options = {}, replay = false) {
     if (!raw || typeof raw !== 'object') return null;
@@ -176,12 +186,19 @@ export function normalizeUpdate(raw, options = {}, replay = false) {
     };
     for (const kind of ['npcs', 'locations']) {
         update[kind] = update[kind].filter(entry => {
+            if (!replay && ignored(kind, entry, options)) return false;
             const hadSimulation = SIMULATION.some(key => Object.hasOwn(entry, key));
             for (const key of SIMULATION) if (!options[key]) delete entry[key];
             return !hadSimulation || Object.keys(entry).length > 1;
         });
     }
-    const hud = cleanHud(pick('hud'), options);
+    const snapshot = pick('hud');
+    const time = clockTime(snapshot?.time) || clockTime(update.scene?.time);
+    if (time && update.scene?.time) update.scene.time = time;
+    // A scene clock can fill a missing time field, but must not disguise
+    // the complete omission of a requested multi-tool report.
+    const useTime = time && (snapshot || hudKeys(options).length === 1);
+    const hud = cleanHud(useTime ? { ...snapshot, time } : snapshot, options);
     if (hud) update.hud = hud;
     const empty = !hud && !update.scene && !update.alife && !update.npcs.length && !update.locations.length && !update.news.length;
     return empty ? null : update;
@@ -469,7 +486,7 @@ function scanJson(source, start) {
             if (stack[stack.length - 1] !== c) return [];
             stack.pop();
             out += c;
-            if (!stack.length) return [{ text: out, complete: true }];
+            if (!stack.length) return [{ text: out, complete: true, end: i + 1 }];
             continue;
         }
         if (c === ',') cuts.push({ at: out.length, stack: stack.slice() });
@@ -505,18 +522,32 @@ export function readTrackerReply(text, options) {
         .replace(/^[\s\S]*<\/think(?:ing)?>/i, '')
         .replace(/<think(?:ing)?>[\s\S]*$/i, '')
         .replace(/```(?:json)?/gi, '');
+    const keys = hudKeys(options);
+    const visual = keys.some(key => VISUALS.includes(key));
+    if (visual && options.hudOnly && keys.every(key => VISUALS.includes(key)) && /^\s*<div\b/i.test(body)) {
+        const update = normalizeUpdate({ hud: readVisuals(body, keys) }, options);
+        return { update, truncated: !body.trim().endsWith('</div>'), hadJson: false };
+    }
     let hadJson = false;
     let from = body.indexOf('{');
     for (let tries = 0; from >= 0 && tries < 20; tries++) {
         for (const candidate of scanJson(body, from)) {
             hadJson = true;
             const parsed = tryParse(candidate.text);
+            let unfinished = false;
+            if (parsed && visual && candidate.complete) {
+                const tail = body.slice(candidate.end).trim();
+                const extra = readVisuals(tail, keys);
+                if (Object.keys(extra).length) parsed.hud = { ...parsed.hud, ...extra };
+                // A cut-off drawing must not replace a complete earlier observation.
+                unfinished = /<div\b/i.test(tail) && !/<\/div>\s*$/i.test(tail);
+            }
             const update = parsed && normalizeUpdate(parsed, options);
-            if (!options?.hudOnly && candidate.complete && !update && Array.isArray(parsed?.npcs) && !parsed.npcs.length
+            if (!options?.hudOnly && candidate.complete && !unfinished && !update && Array.isArray(parsed?.npcs) && !parsed.npcs.length
                 && Array.isArray(parsed.locations) && !parsed.locations.length) {
                 return { update: createWorld(), truncated: false, hadJson };
             }
-            if (update) return { update, truncated: !candidate.complete, hadJson };
+            if (update) return { update, truncated: !candidate.complete || unfinished, hadJson };
         }
         from = body.indexOf('{', from + 1);
     }
@@ -675,14 +706,19 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
     return replayMessages(chat, Math.min(end, chat.length - 1), {
         cache,
         settings: { options, pins, edits },
-        metadata: (message, index) => JSON.stringify([
-            index === skipStoredAt ? null : activeRecord(message, 'wbu_hud'),
-            index === skipStoredAt ? null : activeRecord(message, 'wbu_codex'),
-            index === skipDirectorAt ? null : activeRecord(message, 'wbu_director'),
-        ]),
+        metadata(message, index, prior) {
+            const hud = index === skipStoredAt ? null : activeRecord(message, 'wbu_hud');
+            const codex = index === skipStoredAt ? null : activeRecord(message, 'wbu_codex');
+            const manual = index === skipDirectorAt ? null : activeRecord(message, 'wbu_director');
+            // Tracker writes replace entire records. Avoid serializing every
+            // profile in the chat again on each render or generation.
+            if (!cache?.replaceRecords) return JSON.stringify([hud, codex, manual]);
+            if (prior && prior.hud === hud && prior.codex === codex && prior.manual === manual) return prior;
+            return { hud, codex, manual };
+        },
         create() {
             const state = {
-                world: createWorld(), repliesSince: 0, lastTracked: -1,
+                world: createWorld(), repliesSince: 0, lastTracked: -1, lastHud: -1, history: [], missing: [],
                 pins: options.hudOnly ? {} : { ...pins }, edits: options.hudOnly ? {} : structuredClone(edits),
                 redirects: { npcs: new Map(), locations: new Map() },
             };
@@ -693,6 +729,7 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
             if (!message) return;
             // A manual change can be saved on a direction, greeting or an
             // untracked turn. It must never count as an automatic update.
+            const before = result.world.hud;
             const manual = index === skipDirectorAt ? null : activeRecord(message, 'wbu_director');
             if (!options.hudOnly) applyDirector(result, manual);
             const eligible = !message.is_user && !isSystemMessage(message) && !isAside(chat, index);
@@ -708,16 +745,30 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
                 }
                 result.lastTracked = index;
                 result.repliesSince = 0;
-            } else if (eligible && storyText(message.mes)) {
+            } else if (eligible && trackerText(chat, index)) {
                 result.repliesSince++;
             }
             // Full mode still sees the latest tracker state after switching
             // back. A HUD-only observation cannot fulfil a missing codex update.
-            if (include && !options.hudOnly && options.hud && activeRecord(message, 'wbu_hud')) {
+            const report = include && !options.hudOnly && activeRecord(message, 'wbu_hud');
+            const standalone = report && report.hash === hashString(message.mes ?? '') && report.update?.hud;
+            if (standalone && options.hud) {
                 const hud = savedHud(message, options);
                 if (hud) result.world.hud = hud;
             }
+            const observed = result.world.hud;
+            if (observed && observed !== before && before?.time && !observed.time) {
+                observed.time = before.time;
+            }
+            if (eligible && trackerText(chat, index)) {
+                if (update || standalone) result.history.push(index);
+                if (!update && index > 0) result.missing.push(index);
+            }
             applyChanges(result, manual?.changes, options, index);
+            if (result.world.hud !== before) {
+                result.priorHud = observed !== result.world.hud ? observed : before;
+                result.lastHud = result.world.hud ? index : -1;
+            }
         },
         finish(result) {
             const { world, edits, pins } = result;
@@ -750,6 +801,9 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
                         if (field !== 'name' && edit[field] === null) delete (found ?? entry)[field];
                     }
                 }
+            }
+            for (const kind of ['npcs', 'locations']) {
+                world[kind] = world[kind].filter(item => !ignored(kind, item, options));
             }
             rankNpcs(world, { pins });
             return result;
@@ -784,10 +838,15 @@ export function storyText(text, isUser = false) {
     return body.replace(/(?:^|\n)(?:(?:what will you do\?|choices:|options:)\s*\n)?\s*\**1[.)] [^\n]+\s+\**2[.)] [^\n]+\s+\**3[.)] [^\n]+\s+\**4[.)] [^\n]+\s+\**5[.)] [^\n]+$/i, '').trim();
 }
 
+const storyCache = new WeakMap();
 export function trackerText(chat, i) {
     const message = chat[i];
     if (!message || isSystemMessage(message) || isAside(chat, i)) return '';
-    return storyText(message.mes, message.is_user).slice(-5000);
+    const cached = storyCache.get(message);
+    if (cached && cached.raw === message.mes && cached.user === message.is_user) return cached.text;
+    const text = storyText(message.mes, message.is_user);
+    storyCache.set(message, { raw: message.mes, user: message.is_user, text });
+    return text;
 }
 
 export function recentText(chat, end, count, mode = 'director') {

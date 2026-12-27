@@ -38,7 +38,8 @@ export function editProfile(kind, entry, clean, fields, locked, options) {
             }
         }
     }
-    const keep = !entry || Object.keys(locks).length;
+    const original = options.edits?.[kind]?.[key];
+    const keep = !entry || Object.keys(locks).length || (original && Object.keys(original).length === 1);
     const row = keep ? { name: clean.name, ...locks } : null;
     return { edits: { [kind]: { [key]: row } }, changes };
 }

@@ -50,7 +50,7 @@ test('history retains the newest visible messages in order, respects OOC and bou
     assert.deepEqual(historyFor(chat, 4, 10).map(m => m.text), ['Old', 'New']);
     const long = Array.from({ length: 100 }, (_, i) => ({ mes: 'x'.repeat(6000) + i }));
     const recent = historyFor(long, 99, 100);
-    assert.equal(recent.length, 12);
+    assert.equal(recent.length, 10);
     assert.ok(recent.at(-1).text.endsWith('99'));
     assert.equal(recent.map(m => m.text).join('').length, 60000);
 });

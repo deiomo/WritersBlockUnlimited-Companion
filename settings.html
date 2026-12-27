@@ -91,17 +91,24 @@
                     </div>
                 </div>
                 <div class="wbu-setting">
+                    <label class="wbu-check">
+                        <input id="wbu-notify" type="checkbox">
+                        <strong>Show brief update notifications</strong>
+                    </label>
+                    <small>See which profiles and trackers changed after an update.</small>
+                </div>
+                <div class="wbu-setting">
                     <label class="wbu-check" id="wbu-hud-switch">
                         <input type="checkbox" data-setting="hud" aria-describedby="wbu-hud-help">
                         <strong>Show the floating HUD</strong>
                     </label>
-                    <small id="wbu-hud-help">View trackers and writing ideas beside the chat. Assistant ideas and pose drawings stay in the HUD.</small>
+                    <small id="wbu-hud-help">View trackers and writing ideas beside the chat. Assistant ideas, poses and in-world objects stay in the HUD.</small>
                     <div id="wbu-hud-controls" hidden>
                         <div class="wbu-actions">
                             <button type="button" data-action="hud-setup" class="menu_button">Configure HUD</button>
                             <button type="button" data-action="hud-reset" class="menu_button">Reset position</button>
                         </div>
-                        <small>Choose a theme and check individual tools in Setup. Click Update to fill them. Disable matching preset tools to avoid duplicates.</small>
+                        <small>Choose tools in Setup. Manage trackers controls visibility and story influence. Use Trackers → Edit values to correct the clock or other details.</small>
                     </div>
                 </div>
                 <details id="wbu-context">

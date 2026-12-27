@@ -1,4 +1,6 @@
-import { ASSISTANTS, LABELS, THEMES, TRACKER_GROUPS, VISUALS, hudKeys } from './hudData.js';
+import { ASSISTANTS, LABELS, THEMES, TRACKER_GROUPS, VISUALS, customTools, orderedKeys, toolName, trackerSummary, hudConfiguration } from './hudData.js';
+import { appearance, editValues, manageTools, namedSetups } from './hudControls.js';
+import { drawVisuals } from './visuals.js';
 import { drawPoses } from './poses.js';
 
 function el(tag, cls, text) {
@@ -41,9 +43,12 @@ function pitch(parent, title, body) {
 
 function renderValue(parent, key, value) {
     if (!value || (Array.isArray(value) && !value.length)) {
-        parent.append(el('span', 'wh-muted', value ? 'None reported' : 'No report yet'));
+        const empty = key === 'objects' ? 'No in-world objects in this scene' : 'None reported';
+        parent.append(el('span', 'wh-muted', value ? empty : 'No report yet'));
     } else if (key === 'poses') {
-        parent.append(drawPoses(value));
+        parent.append(Array.isArray(value) ? drawPoses(value) : drawVisuals(value, true));
+    } else if (key === 'objects') {
+        parent.append(drawVisuals(value));
     } else if (key === 'health') {
         for (const row of value) {
             const line = el('div', 'wh-row');
@@ -93,7 +98,13 @@ function mark(theme) {
     return svg;
 }
 
-function controls(parent, options, change, busy) {
+function controls(parent, options, change, busy, setups, saveSetups) {
+    const actions = el('div', 'wh-actions');
+    actions.append(button('Manage trackers', () => manageTools(options, change)),
+        button('Appearance', () => appearance(options, change)),
+        button('Saved setups', () => namedSetups(options, change, setups, saveSetups)));
+    for (const item of actions.children) item.disabled = busy;
+    parent.append(actions);
     const themes = el('fieldset', 'wh-themes');
     themes.append(el('legend', 'wh-label', 'Themes'));
     const grid = el('div', 'wh-theme-grid');
@@ -114,7 +125,8 @@ function controls(parent, options, change, busy) {
     themes.append(grid, el('p', 'wh-muted', 'Switch styles anytime. Your tools stay selected.'));
     parent.append(themes);
     const tools = new Set(options.hudTools);
-    const groups = [...TRACKER_GROUPS, ['Visuals', VISUALS], ['Writing assistants', ASSISTANTS]];
+    const custom = customTools(options).map(tool => tool.id);
+    const groups = [...TRACKER_GROUPS, ...(custom.length ? [['Custom trackers', custom]] : []), ['Visuals', VISUALS], ['Writing assistants', ASSISTANTS]];
     for (const [title, keys] of groups) {
         const heading = el('h4', '', title);
         heading.append(el('span', 'wh-count', keys.filter(key => tools.has(key)).length + ' / ' + keys.length));
@@ -132,17 +144,33 @@ function controls(parent, options, change, busy) {
                 else tools.delete(key);
                 change({ hudTools: [...tools] });
             });
-            row.append(input, LABELS[key]);
+            if (key === 'objects') row.className = 'wh-wide';
+            row.append(input, toolName(key, options));
             choices.append(row);
         }
         parent.append(choices);
     }
     parent.append(el('p', 'wh-muted', options.inject
-        ? 'Trackers guide your next reply. Writing assistants and Pose Visuals stay in the HUD.'
+        ? 'Use Manage trackers to choose which trackers guide replies. Assistants and visuals stay in the HUD.'
         : 'Continuity sharing is off. All reports stay in the HUD.'));
 }
 
-function sceneBanner(parent, scene, hud) {
+function delta(parent, before, after) {
+    if (before == null || after == null || JSON.stringify(before) === JSON.stringify(after)) return;
+    if (Array.isArray(before) && Array.isArray(after) && after.some(row => row?.name)) {
+        for (const row of after) {
+            const old = before.find(item => item.name === row.name);
+            if (old?.percent != null && row.percent != null && old.percent !== row.percent) {
+                parent.append(el('small', 'wh-delta', row.name + ' · ' + old.percent + '% → ' + row.percent + '%'));
+            }
+        }
+        return;
+    }
+    const shorten = text => text.length > 65 ? text.slice(0, 64) + '…' : text;
+    parent.append(el('small', 'wh-delta', shorten(trackerSummary(before)) + ' → ' + shorten(trackerSummary(after))));
+}
+
+function sceneBanner(parent, scene, hud, prior) {
     const banner = el('section', 'wh-scene');
     const heading = [];
     if (scene.includes('chapter')) heading.push(hud.chapter);
@@ -157,15 +185,26 @@ function sceneBanner(parent, scene, hud) {
         meta.append(tile);
     }
     if (meta.children.length) banner.append(meta);
+    for (const key of scene) delta(banner, prior?.[key], hud[key]);
     parent.append(banner);
 }
 
-function reports(parent, tab, options, hud, expanded, setup) {
+function reports(parent, tab, options, hud, expanded, setup, prior, edit, busy) {
     const ideas = tab === 'ideas';
-    const keys = hudKeys(options).filter(key => ASSISTANTS.includes(key) === ideas);
+    const config = hudConfiguration(options);
+    const active = orderedKeys(options).filter(key => ASSISTANTS.includes(key) === ideas);
+    const keys = active.filter(key => !config.hidden.includes(key));
+    if (!ideas && active.some(k => !VISUALS.includes(k))) {
+        const actions = el('div', 'wh-actions');
+        const editButton = button('Edit values', edit);
+        editButton.disabled = busy;
+        actions.append(editButton);
+        if (active.includes('time') && !hud.time && keys.includes('time')) actions.append(el('small', 'wh-muted', 'Set story time or use Update'));
+        parent.append(actions);
+    }
     if (!keys.length) {
         const empty = el('div', 'wh-empty');
-        empty.append(mark(options.hudTheme), el('strong', '', ideas ? 'Choose your assistants' : 'Choose your trackers'),
+        empty.append(mark(options.hudTheme), el('strong', '', active.length ? 'All reports hidden' : ideas ? 'Choose your assistants' : 'Choose your trackers'),
             el('p', 'wh-muted', ideas ? 'Pick the writing tools you want to use.' : 'Pick what to follow, from the setting to hunger and thirst.'),
             button('Open Setup', setup));
         parent.append(empty);
@@ -176,8 +215,8 @@ function reports(parent, tab, options, hud, expanded, setup) {
         parent.append(el('p', 'wh-muted', 'Use Update to read the latest story reply.'));
         return;
     }
-    const scene = ideas ? [] : ['chapter', 'day', 'location', 'date', 'time', 'weather'].filter(k => keys.includes(k) && hud[k]);
-    if (scene.length) sceneBanner(parent, scene, hud);
+    const scene = ideas || config.order.length ? [] : ['chapter', 'day', 'location', 'date', 'time', 'weather'].filter(k => keys.includes(k) && hud[k]);
+    if (scene.length) sceneBanner(parent, scene, hud, prior);
     const reports = el('div', 'wh-reports');
     parent.append(reports);
     for (const key of keys) {
@@ -185,7 +224,8 @@ function reports(parent, tab, options, hud, expanded, setup) {
         const fold = ideas || ['subtext', 'internal', 'pregnancy', 'activity'].includes(key);
         const section = el(fold ? 'details' : 'section', 'wh-report');
         section.dataset.tool = key;
-        section.append(el(fold ? 'summary' : 'h4', '', LABELS[key]));
+        section.append(el(fold ? 'summary' : 'h4', '', toolName(key, options)));
+        if (!ideas && !VISUALS.includes(key)) delta(section, prior?.[key], hud[key]);
         if (fold) {
             section.open = expanded.get(key) ?? (ideas && key === keys[0]);
             section.addEventListener('toggle', () => {
@@ -197,7 +237,7 @@ function reports(parent, tab, options, hud, expanded, setup) {
     }
 }
 
-export function createHud({ change, update, position, savePosition }) {
+export function createHud({ change, update, position, savePosition, save, director, setups, saveSetups }) {
     const panel = el('aside');
     panel.id = 'wbu-hud';
     panel.setAttribute('aria-label', 'Writer’s Block Unlimited HUD');
@@ -284,7 +324,13 @@ export function createHud({ change, update, position, savePosition }) {
 
     function draw() {
         if (!last) return;
-        const { options, world, busy, status, index } = last;
+        const { options, world, busy, status, index, prior, retry } = last;
+        const config = hudConfiguration(options);
+        panel.style.setProperty('--wh-width', config.width + 'px');
+        panel.style.setProperty('--wh-size', config.size + 'px');
+        panel.style.opacity = config.opacity / 100;
+        footer.hidden = config.hidden.includes('footer');
+        if (config.hidden.includes(tab)) tab = 'setup';
         setTheme(options.hudTheme);
         heading.textContent = options.mode === 'roleplay' ? 'Player’s journal' : 'Director’s desk';
         const scroll = content.scrollTop;
@@ -297,16 +343,18 @@ export function createHud({ change, update, position, savePosition }) {
         refresh.disabled = busy || (options.hudOnly && !options.hudTools.length);
         refresh.title = options.hudOnly ? 'Update HUD' : 'Update codex and HUD';
         refresh.setAttribute('aria-label', refresh.title);
-        refresh.textContent = busy ? 'Writing…' : 'Update';
+        refresh.textContent = busy ? 'Writing…' : retry == null ? 'Update' : 'Retry #' + (retry + 1);
+        if (!busy && retry != null) refresh.setAttribute('aria-label', 'Retry message ' + (retry + 1));
         const labels = { trackers: 'Trackers', ideas: 'Assistants', setup: 'Setup' };
-        tabs.replaceChildren(...Object.entries(labels).map(([key, label]) => {
+        tabs.replaceChildren(...Object.entries(labels).filter(([key]) => !config.hidden.includes(key)).map(([key, label]) => {
             const item = button(label, () => show(key));
             item.setAttribute('aria-pressed', String(key === tab));
             return item;
         }));
         content.replaceChildren();
-        if (tab === 'setup') controls(content, options, change, busy);
-        else reports(content, tab, options, world.hud ?? {}, expanded, () => show('setup'));
+        if (tab === 'setup') controls(content, options, change, busy, setups, saveSetups);
+        else reports(content, tab, options, world.hud ?? {}, expanded, () => show('setup'), prior,
+            () => editValues(options, world.hud ?? {}, save, director), busy);
         if (focus) {
             const input = [...content.querySelectorAll('input')].find(item => item.value === focus);
             input?.focus({ preventScroll: true });
@@ -317,6 +365,7 @@ export function createHud({ change, update, position, savePosition }) {
     }
 
     function clear() {
+        document.getElementById('wbu-tools')?.close();
         panel.remove();
         content.replaceChildren();
         expanded.clear();
@@ -325,9 +374,9 @@ export function createHud({ change, update, position, savePosition }) {
         minimized = false;
     }
 
-    function render(options, world, status, busy, index) {
+    function render(options, world, status, busy, index, prior, retry) {
         if (!world || !(options.hud || options.hudOnly)) return clear();
-        last = { options, world, status, busy, index };
+        last = { options, world, status, busy, index, prior, retry };
         draw();
     }
 

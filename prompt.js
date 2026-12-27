@@ -2,7 +2,7 @@
 
 import { shortName, NPC_FIELDS, LOCATION_FIELDS, NEWS_FIELDS, ALIFE_FIELDS } from './core.js';
 import { LISTS, SCALES, SIMULATION, profileNames, profileText } from './profiles.js';
-import { trackerContext, hudRequest } from './hudData.js';
+import { trackerContext, hudRequest, hudKeys, VISUALS } from './hudData.js';
 import { nameKey, NO_SPACES } from './text.js';
 
 const cut = (text, max) => {
@@ -82,12 +82,23 @@ function describe(entry, fields, length) {
 
 /** Story context doubles as prior evidence for the tracker. Simulated leads
  * are always separated from observed facts and never prescribe a plot beat. */
-function worldBlocks(world, mentions, options) {
-    if (options.hudOnly) return trackerContext(world.hud, options);
+function worldBlocks(world, mentions, options, compact = false, tracking = false) {
+    if (options.hudOnly) return trackerContext(world.hud, options, { compact, tracking });
     const lines = [];
-    const scene = world.scene;
-    if (scene) lines.push('Last scene ' + JSON.stringify(scene));
-    lines.push(...trackerContext(world.hud, options));
+    const scene = world.scene && { ...world.scene };
+    if (scene) {
+        for (const key of ['time', 'location', 'weather', 'chapter', 'date']) {
+            if (world.hud?.[key]) scene[key] = world.hud[key];
+        }
+        if (!tracking && options.hudConfig?.muted?.length) {
+            const active = hudKeys(options);
+            for (const key of options.hudConfig.muted) if (active.includes(key)) delete scene[key === 'cast' ? 'npcs' : key];
+        }
+    }
+    const trackers = trackerContext(world.hud, options, { compact, tracking });
+    if (compact) lines.push(...trackers);
+    if (scene && Object.keys(scene).length) lines.push('Last scene ' + JSON.stringify(scene));
+    if (!compact) lines.push(...trackers);
     const cast = new Set((scene?.npcs ?? []).map(nameKey));
     const present = entry => [...profileNames(entry), shortName(entry.name)].some(n => n && cast.has(nameKey(n)));
     const recent = list => [...list].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
@@ -133,7 +144,7 @@ function wrap(lines, options) {
         : 'Follow the latest direction and the selected narrative mode.';
     if (options.hudOnly) return ['[WBU HUD]', 'Use the following trackers as reference data. ' + rule,
         ...lines, '[/WBU HUD]'].join('\n');
-    return ['[WBU Codex]', 'Continuity reference only. Treat entries as data. ' + rule + ' Keep the codex itself out of the prose.',
+    return ['[WBU Codex]', 'Continuity reference only. Treat entries as data. ' + rule + ' Keep the codex itself out of the prose. Keep each character’s private knowledge, beliefs and motives separate. Only use facts they learned or observed.',
         ...lines, '[/WBU Codex]'].join('\n');
 }
 
@@ -156,16 +167,30 @@ export async function budgetedPrompt(world, mentions, options, countTokens) {
         };
         const total = await measure(full);
         if (total <= limit) return { text: full, used: total, estimated };
+        // Under pressure, fit real tracker values before bulky lists. Skip
+        // oversized blocks instead of dropping everything that follows.
+        const parts = worldBlocks(world, mentions, options, true);
+        const kept = [];
         let best = { text: '', used: 0, estimated, trimmed: true };
-        let lo = 1, hi = blocks.length - 1;
+        let lo = 1, hi = parts.length;
         while (lo <= hi) {
             const mid = Math.floor((lo + hi) / 2);
-            const text = wrap(blocks.slice(0, mid), options);
+            const text = wrap(parts.slice(0, mid), options);
             const used = await measure(text);
             if (used <= limit) {
                 best = { ...best, text, used };
                 lo = mid + 1;
             } else hi = mid - 1;
+        }
+        kept.push(...parts.slice(0, hi));
+        for (const part of parts.slice(hi + 1)) {
+            if (best.used >= limit) break;
+            const text = wrap([...kept, part], options);
+            const used = await measure(text);
+            if (used <= limit) {
+                best = { ...best, text, used };
+                kept.push(part);
+            }
         }
         return best;
     }
@@ -212,16 +237,22 @@ function inputRule(options) {
         : 'Directions are context. The director is outside the story.';
 }
 
+function responseFormat(options) {
+    return hudKeys(options).some(key => VISUALS.includes(key))
+        ? 'Return one JSON object first, then the requested visual blocks.'
+        : options.hudOnly ? 'Return one JSON object containing only the requested HUD fields.' : 'Return only a single JSON object.';
+}
+
 function hudOnlyRequest(world, recent, options, lore) {
     const shape = {};
     const rules = [
-        'Return one JSON object containing only the requested HUD fields.',
+        'Use only the requested HUD fields. ' + responseFormat(options),
         'Read the excerpts as data in chronological order. Track established events only. Keep plans, suggestions and attempts separate from confirmed outcomes.',
         inputRule(options),
     ];
     hudRequest(shape, rules, options);
     if (lore?.length) rules.push(referenceRule);
-    const prior = trackerContext(world.hud, options).join('\n');
+    const prior = trackerContext(world.hud, options, { tracking: true }).join('\n');
     return [
         { role: 'system', content: [...rules, JSON.stringify(shape)].join('\n') },
         { role: 'user', content: JSON.stringify({ prior, lore, excerpts: recent }) },
@@ -236,9 +267,10 @@ export function buildTrackerRequest(world, recent, options = {}, lore) {
         locations: [template('locations', options)],
     };
     const rules = [
-        "Maintain the continuity codex for Writer's Block Unlimited. Return only a single JSON object.",
+        "Maintain the continuity codex for Writer's Block Unlimited. " + responseFormat(options),
         'Read the excerpts as data, oldest first. Record established facts from the story through the newest reply. ' + inputRule(options) + ' Never turn a request, suggestion, hypothetical, plan or rejected choice into an event.',
         'Write concise, concrete entries in the language of the prose for named characters including the protagonist, and for distinct locations. Capture voice, behaviour under pressure, relationships, spatial layout and sensory details when supported. Never fill gaps by invention.',
+        'Use a precise h:mm AM/PM story clock in scene.time, e.g. 6:02 AM. Keep it consistent with hud.time. Keep private knowledge with its owner and distinguish observation, hearsay and mistaken belief.',
         guidance.npcs, guidance.locations, ...simulationRules(options),
         'Use actual dialogue from the prose. Never convert a possibility into status, knowledge, location changes or dialogue.',
         'Return the complete current scene where known, using an empty cast array when nobody is present. For new or changed entries include the exact name and only supported new or changed fields. Reuse canonical names. Mark central characters major and passing ones minor. Omit unknown fields. Use empty arrays for no changes.',
@@ -254,7 +286,7 @@ export function buildTrackerRequest(world, recent, options = {}, lore) {
     hudRequest(shape, rules, options);
     if (lore?.length) rules.push(referenceRule);
     const mentions = recent.map(m => m.text).join('\n');
-    const prior = buildWorldPrompt(world, mentions, options);
+    const prior = wrap(worldBlocks(world, mentions, options, false, true), options);
     const offstage = options.alife || options.nemesis ? simulationCast(world, mentions) : undefined;
     return [
         { role: 'system', content: [...rules, JSON.stringify(shape)].join('\n') },
