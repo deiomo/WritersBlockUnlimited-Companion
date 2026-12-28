@@ -4,11 +4,11 @@ A SillyTavern extension for keeping characters, places and trackers consistent a
 
 ## Install
 
-1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place all 33 files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
+1. Install this repository through SillyTavern’s extension installer. For manual installation, create `SillyTavern/data/<your-user>/extensions/WritersBlockUnlimited-Companion/` and place the repository files directly inside it. This distribution keeps the JavaScript modules and tests alongside `index.js`.
 2. Reload SillyTavern, open a chat and select **Extensions → Writer's Block Unlimited Companion**.
 3. Check **Keep companion on across chats** to enable it everywhere, or **Enable the companion for this chat** to use it here only. Click **Update now** to read the latest story reply, or continue the story. **Open codex** lets you browse profiles and create your own.
 
-To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.10.0 tracks identity reveals, relationships and development for characters and places. Existing messages remain readable. The new features use the normal Codex update request. No extra AI calls or simulation systems are required.
+To update a previous installation, replace the existing extension files and reload SillyTavern. Version 0.11.0 adds duplicate review, merge undo and an inbox for ambiguous observations. Existing messages remain readable. The new features use the normal Codex update request. No extra AI calls or simulation systems are required.
 
 No build step, custom regex, preset edit or other companion is required. The preset's own Director's Notes are optional.
 
@@ -42,11 +42,20 @@ Mode changes affect new requests. Existing records stay in place. Select **Updat
 
 Suppose you meet **The Fox** in message 12. In message 87, Mara learns that The Fox is **Elias Vale**. The Codex can keep one character with the same profile ID, role, relationships and history. Search for either name. Rewind to message 86 and the Codex will know him as The Fox again. A place such as **The Old House** can become **The Royal Palace** the same way.
 
-- **Automatic reveals** require the update model to mark a link as confirmed. The extension checks that both names occur in the newest story reply and that the supplied evidence quotes that reply with the new name. Claims, suspicions and false names stay separate from the confirmed name. A quote check cannot establish whether a character is lying. Review the evidence on the profile.
+- **Automatic reveals** require the update model to mark a link as confirmed. One verbatim passage from the newest story reply must contain both names separately. “Tomas Vale arrived” cannot prove that Tomas and Tomas Vale are the same person. The companion checks for common denials, questions and conflicting claims. Claims, suspicions and false names stay separate from the confirmed name. A quote check cannot establish whether a character is lying. Review the evidence on the profile.
 - **Update identity** lets you record a name and choose Unknown, Suspected, Claimed, False or Confirmed. Add a reason and the names of witnesses. Select **Common knowledge** for a public reveal. A confirmed change keeps the old name searchable. If the other profile already exists, review the merge first.
 - **Possible match** flags overlapping names or an uncertain link. **Review merge** opens a comparison with the candidate selected. Start from the profile whose name you want to keep. **Keep separate** dismisses the suggestion for that pair and prevents future automatic identity merges on that timeline. You can still merge manually. A shared nickname alone cannot select between multiple owners.
 - **Private identities** use the earlier name in structured story references when no recorded witness is in the scene. With a witness present, the prompt identifies who knows the name. The Codex and the background updater can still see the full profile. Chat text, free-form notes, independent trackers and lorebooks can contain the name. Check **Story context** when secrecy matters.
 - Identity changes and duplicate decisions follow the message and swipe. Rewind past a reveal to restore the earlier profiles. Old updates have no recorded reveal evidence. Use **Update identity** or **Merge duplicate** to correct older entries.
+
+### Review duplicates in Manage
+
+Open **Codex → Manage**. Review runs locally and follows the active swipe.
+
+- **Unresolved names** holds details when a short name has several possible owners or needs a safety check. A unique first name can update ordinary details without becoming a permanent alias. Choose **Assign** to apply the observation now, **Create** for a separate character, or **Dismiss** to ignore it. Check for newer changes before assigning an old observation. Use the profile editor for life status and identity changes.
+- **Review duplicates** lists suggested character and location pairs. Select each profile once, choose the name to keep, then review the fields before confirming. **Keep separate** saves immediately. Use **Merge duplicate** on a profile for a pair missing from the suggestions. Resolve private identities first. Shorten oversized lists or notes before merging.
+- **Require review** sends future tracker proposals to combine two existing profiles to manual review in this chat. A verified reveal can still rename a single profile. Changing the setting leaves previous decisions in place. Refreshing a reply with **Update** replaces its report.
+- **Undo merge** reverses the most recent manual merge or batch saved on a message, including its locks and pins. Later tracker observations replay. A later manual change can depend on the merge, so it closes this undo option. Up to 20 consecutive merges are undoable on a single message. This shortcut is unavailable for merges made before the first message.
 
 ## NPC relationships and development
 

@@ -1,8 +1,9 @@
+import { observationRows } from './observationUi.js';
 import { fieldsFor, relatedNotes } from './prompt.js';
 import { STATES, LIFE_STATES, suggestions } from './identity.js';
 import { nameKey } from './text.js';
 import { PROFILES, LABELS, LISTS, SCALES, SIMULATION, formText, profileNames, profileText } from './profiles.js';
-import { editProfile, locksFor, mergePlan } from './continuity.js';
+import { editProfile, locksFor, mergePlan, mergeBatch } from './continuity.js';
 import { drawVisuals } from './visuals.js';
 import { drawPoses } from './poses.js';
 import { profileFile, worldInfoFile, importPlan, download } from './library.js';
@@ -233,6 +234,105 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
         });
     }
 
+    function reviewFields(review, target, source, take, conflicts, combined, index) {
+        review.append(el('p', 'wbu-budget-note', 'Keep ' + target.name + ' · Combine with ' + source.name));
+        if (conflicts.length) review.append(el('p', '', 'Choose which value to keep for each conflict. Locked fields stay locked.'));
+        for (const { field, a, b, locked, otherLocked } of conflicts) {
+            if (otherLocked && !locked) take.add(field);
+            const group = el('fieldset', 'wbu-group');
+            group.append(el('legend', '', label(field)));
+            for (const [entry, value] of [[target, a], [source, b]]) {
+                const row = el('label', 'wbu-choice');
+                const pick = el('input');
+                pick.type = 'radio';
+                pick.name = 'merge-' + index + '-' + field;
+                pick.checked = entry === (take.has(field) ? source : target);
+                pick.addEventListener('change', () => entry === source ? take.add(field) : take.delete(field));
+                const protectedValue = entry === target ? locked : otherLocked;
+                row.append(pick, entry.name + (protectedValue ? ' (locked)' : '') + ' · ' + (value || 'Empty'));
+                group.append(row);
+            }
+            review.append(group);
+        }
+        const details = el('dl');
+        for (const [field, value] of Object.entries(combined)) {
+            if (field !== 'name' && !conflicts.some(c => c.field === field) && formText(value) !== formText(target[field])) {
+                note(details, field, value);
+            }
+        }
+        if (details.children.length) review.append(el('h4', '', 'Combined details'), details);
+    }
+
+    function duplicateReview(world, options) {
+        editing = true;
+        tabs.hidden = true;
+        const rows = [];
+        const message = el('p', 'wbu-error');
+        message.setAttribute('role', 'status');
+        const cancel = button('Cancel', draw);
+        const list = el('div');
+        for (const category of ['npcs', 'locations']) {
+            const seen = new Set();
+            for (const entry of world[category]) {
+                seen.add(entry);
+                for (const { other, reason } of suggestions(entry, world[category], category)) {
+                    if (seen.has(other)) continue;
+                    const group = el('fieldset', 'wbu-group');
+                    const check = el('input');
+                    check.type = 'checkbox';
+                    const title = el('label', 'wbu-choice');
+                    title.append(check, entry.name + ' + ' + other.name);
+                    const pick = el('select', 'text_pole');
+                    pick.setAttribute('aria-label', 'Name to keep for ' + entry.name + ' and ' + other.name);
+                    for (const item of [entry, other]) pick.append(new Option('Keep ' + item.name));
+                    const separate = button('Keep separate', async () => {
+                        try {
+                            await change({ changes: [{ kind: category, name: entry.name, field: '$separate', value: other.id }] }, options.anchor);
+                            draw();
+                        } catch (error) { message.textContent = error.message; }
+                    });
+                    group.append(title, el('small', '', label(category) + ' · ' + reason), pick, separate);
+                    list.append(group);
+                    rows.push({ check, read: () => ({ kind: category, take: new Set(),
+                        target: pick.selectedIndex ? other : entry, source: pick.selectedIndex ? entry : other }) });
+                }
+            }
+        }
+        const review = button('Review selected', () => {
+            const selected = rows.filter(r => r.check.checked).map(r => r.read());
+            if (!selected.length) { message.textContent = 'Select a pair to review.'; return; }
+            try {
+                mergeBatch(getWorld(), selected, getOptions());
+                const summary = el('div');
+                selected.forEach(({ kind, target, source, take }, index) => {
+                    const { conflicts, combined } = mergePlan(kind, target, source, options, take);
+                    reviewFields(summary, target, source, take, conflicts, combined, index);
+                });
+                const submit = button('Confirm merge (' + selected.length + ')', async () => {
+                    submit.disabled = true;
+                    try {
+                        await change(mergeBatch(getWorld(), selected, getOptions()), options.anchor);
+                        draw();
+                    } catch (error) {
+                        message.textContent = error.message;
+                        submit.disabled = false;
+                    }
+                }, 'wbu-primary');
+                message.textContent = '';
+                pane.replaceChildren(summary, message, submit, button('Back', show), cancel);
+                pane.scrollTop = 0;
+            } catch (error) { message.textContent = error.message; }
+        });
+        review.disabled = options.busy || !rows.length;
+        function show() {
+            pane.replaceChildren(el('h3', '', 'Possible duplicates · ' + rows.length),
+                el('p', '', 'Select each profile once. Review field choices before saving. Keep separate saves immediately.'),
+                list, message, review, cancel);
+            pane.scrollTop = 0;
+        }
+        show();
+    }
+
     function merge(target, world, options, proposed) {
         editing = true;
         sidebar.hidden = tabs.hidden = true;
@@ -247,7 +347,8 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
         const submit = button('Merge profiles', async () => {
             submit.disabled = true;
             try {
-                await change(plan().patch, options.anchor);
+                const patch = mergeBatch(getWorld(), [{ kind, target, source: sources[select.value], take }], getOptions());
+                await change(patch, options.anchor);
                 search.value = '';
                 selected = nameKey(target.name);
                 draw();
@@ -263,37 +364,14 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             take.clear();
             submit.disabled = !select.value;
             if (submit.disabled) return;
-            const { combined, conflicts, overflow } = plan();
-            if (overflow) {
+            const { combined, conflicts, overflow, block } = plan();
+            if (overflow || block) {
                 submit.disabled = true;
-                review.append(el('p', 'wbu-error', 'The combined profile exceeds the list or notes limit. Shorten the entries before merging.'));
+                review.append(el('p', 'wbu-error', block || 'The combined profile exceeds the list or notes limit. Shorten the entries before merging.'));
                 return;
             }
             const source = sources[select.value];
-            review.append(el('p', 'wbu-budget-note', 'Keep ' + target.name + ' · Combine with ' + source.name));
-            if (conflicts.length) review.append(el('p', '', 'Choose which value to keep for each conflict. Locked fields stay locked.'));
-            for (const { field, a, b } of conflicts) {
-                const group = el('fieldset', 'wbu-group');
-                group.append(el('legend', '', label(field)));
-                for (const [entry, value] of [[target, a], [source, b]]) {
-                    const row = el('label', 'wbu-choice');
-                    const pick = el('input');
-                    pick.type = 'radio';
-                    pick.name = 'merge-' + field;
-                    pick.checked = entry === target;
-                    pick.addEventListener('change', () => entry === source ? take.add(field) : take.delete(field));
-                    row.append(pick, entry.name + ' · ' + (value || 'Empty'));
-                    group.append(row);
-                }
-                review.append(group);
-            }
-            const details = el('dl');
-            for (const [field, value] of Object.entries(combined)) {
-                if (field !== 'name' && !conflicts.some(c => c.field === field) && formText(value) !== formText(target[field])) {
-                    note(details, field, value);
-                }
-            }
-            if (details.children.length) review.append(el('h4', '', 'Combined details'), details);
+            reviewFields(review, target, source, take, conflicts, combined, 0);
         });
         if (proposed && sources.includes(proposed)) {
             select.value = String(sources.indexOf(proposed));
@@ -505,6 +583,35 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
     }
 
     function showLibrary(world, options) {
+        if (world.unresolved?.length) {
+            pane.append(el('h3', '', 'Unresolved names'), ...observationRows(world, async value => {
+                await change({ changes: [{ kind: 'npcs', name: value.name, field: '$observation', value }] }, options.anchor);
+                draw();
+            }, 'menu_button'));
+        }
+        const mode = el('label', 'wbu-choice');
+        const manual = el('input');
+        manual.type = 'checkbox';
+        manual.checked = Boolean(options.reviewMerges);
+        manual.disabled = options.busy;
+        manual.addEventListener('change', () => configure({ reviewMerges: manual.checked }));
+        mode.append(manual, 'Require review before new tracker reports combine existing profiles');
+        pane.append(mode);
+        const review = button('Review duplicates', () => duplicateReview(world, options));
+        review.disabled = options.busy;
+        pane.append(review);
+        if (options.undoMerge) {
+            const undo = button(options.undoMerge, async () => {
+                if (!confirm('Undo the most recent manual merge or batch? Later tracker updates will replay.')) return;
+                undo.disabled = true;
+                try {
+                    await change({ undoMerge: true }, options.anchor);
+                    draw();
+                } catch (error) { reportError(error); undo.disabled = false; }
+            });
+            undo.disabled = options.busy;
+            pane.append(undo);
+        }
         const actions = el('div', 'wbu-actions');
         const file = el('input');
         file.type = 'file';
@@ -604,7 +711,7 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
         history.setAttribute('aria-pressed', String(kind === 'history'));
         tabs.append(history, context);
         if (!hudOnly) {
-            const manage = button('Manage', () => { kind = 'manage'; draw(); });
+            const manage = button(world.unresolved?.length ? 'Manage · ' + world.unresolved.length + ' unresolved' : 'Manage', () => { kind = 'manage'; draw(); });
             manage.setAttribute('aria-pressed', String(kind === 'manage'));
             tabs.append(manage);
         }

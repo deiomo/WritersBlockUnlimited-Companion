@@ -1,3 +1,4 @@
+import { verifiedIdentity } from './identityReview.js';
 // Message-scoped identity and development data. Rebuilding a shorter timeline
 // never consults later names, relationships or director decisions.
 import { nameKey, hashString } from './text.js';
@@ -157,7 +158,7 @@ function absorb(target, other, kind, at) {
 
 // A model-proposed link needs an excerpt from this reply. Claimed,
 // suspected and false names never become automatic redirects.
-export function applyIdentity(state, link, at, story, manual = false) {
+export function applyIdentity(state, link, at, story, manual = false, reviewMerges = false) {
     const { kind, name, evidence } = link;
     const list = state.world[kind];
     const old = state.redirects[kind].get(nameKey(link.from)) ?? link.from;
@@ -172,8 +173,7 @@ export function applyIdentity(state, link, at, story, manual = false) {
     const other = exact(name);
     if (other && separated(entry, other)) return false;
     const excerpt = valid(story, 100000);
-    const verified = manual || (evidence && excerpt.includes(evidence) && nameKey(evidence).includes(nameKey(name))
-        && (same(link.from, name) || nameKey(excerpt).includes(nameKey(link.from))));
+    const verified = manual || verifiedIdentity(excerpt, evidence, link.from, name);
     const status = link.status === 'confirmed' && !verified ? 'suspected' : link.status;
     if (status !== 'confirmed') {
         if (status === 'suspected' || status === 'claimed') candidate(entry, name);
@@ -186,6 +186,16 @@ export function applyIdentity(state, link, at, story, manual = false) {
     const key = aliases(kind);
     const names = unique([entry.name, link.from, ...split(entry[key]), ...split(other?.[key]), other?.fullName])
         .filter(n => !same(n, name));
+    if (!manual && other && other !== entry) {
+        const privateProfile = [entry, other].some(n => n.identity?.status === 'confirmed' && !n.identity.public);
+        const overflow = [...LISTS].some(k => new Set([...(entry[k] ?? []), ...(other[k] ?? [])]).size > 64)
+            || [entry.notes, other.notes].filter(Boolean).join('\n').length > 32000;
+        const lifeConflict = entry.lifeState && other.lifeState && entry.lifeState !== other.lifeState;
+        if (reviewMerges || privateProfile || overflow || lifeConflict) {
+            candidate(entry, name);
+            return false;
+        }
+    }
     if ((!manual && collision) || names.length > 64 || !alignedLocks(state, kind, entry.name, name, manual)) {
         candidate(entry, name);
         return false;

@@ -256,3 +256,30 @@ test('a real tracker response applies a reveal in one request, including after r
     assert.equal(result.firstSeen, 0);
     assert.equal(chat[1].extra.wbu_codex.update.identityVersion, 1);
 });
+
+test('review preference is recorded per update and stops automatic collapse of existing profiles', async () => {
+    const chat = [first(), record('A traveler.', { npcs: [{ name: 'Elias Vale' }] }), { mes: reveal.evidence }];
+    const ctx = { chat, chatMetadata: { wbu_codex: { enabled: true, reviewMerges: true } }, getCurrentChatId: () => 'review',
+        saveChat: async () => {}, generateRaw: async () => JSON.stringify({ identities: [reveal] }) };
+    const tracker = createTracker({ getContext: () => ctx, getProfile: () => '', setPrompt() {}, render() {} });
+    await tracker.update();
+    assert.equal(chat[2].extra.wbu_codex.update.reviewMerges, true);
+    ctx.chatMetadata.wbu_codex.reviewMerges = false;
+    const world = read(JSON.parse(JSON.stringify(chat)));
+    assert.equal(world.npcs.length, 3);
+    assert.equal(suggestions(world.npcs[0], world.npcs, 'npcs')[0].other.name, 'Elias Vale');
+    await tracker.update();
+    assert.equal(read(chat).npcs.length, 2);
+});
+
+test('conflicting confirmations, mixed claims and incompatible life states require review', () => {
+    const second = { ...reveal, name: 'Captain', evidence: 'The Fox is Captain.' };
+    for (const other of [second, { ...reveal, status: 'false' }]) {
+        const world = read([first(), record(reveal.evidence + ' ' + second.evidence, { identities: [reveal, other] })]);
+        assert.equal(world.npcs[0].name, 'The Fox');
+    }
+    const world = read([first(), record('News arrives.', { npcs: [
+        { name: 'The Fox', lifeState: 'alive' }, { name: 'Elias Vale', lifeState: 'deceased' },
+    ] }), discovered()]);
+    assert.equal(world.npcs.length, 3);
+});

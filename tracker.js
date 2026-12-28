@@ -110,6 +110,16 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         return replayWorld(ctx.chat ?? [], { end, skipStoredAt, options, pins: options.pins, edits: options.edits, cache });
     }
 
+    // Only undo the most recent director action. Replaying later tracker
+    // observations is safe, discarding later manual edits or pins is not.
+    function lastDirector(chat) {
+        for (let i = chat.length - 1; i >= 0; i--) {
+            const record = activeRecord(chat[i], 'wbu_director');
+            if (record && (record.changes?.length || record.pins || record.edits)) return { record, index: i };
+        }
+        return {};
+    }
+
     function directorOptions() {
         const ctx = getContext();
         const { pins, edits } = compute();
@@ -117,8 +127,10 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         const swipe = message?.swipe_id;
         const position = !message ? 'Before the first message'
             : 'Message ' + ctx.chat.length + (message.swipes?.length > 1 ? ' · Swipe ' + ((swipe ?? 0) + 1) : '');
-        const anchor = { chat: sourceKey(ctx), message, swipe, text: message?.mes };
-        return { ...getOptions(ctx), pins, edits, position, anchor, busy: Boolean(pending) };
+        const { record, index } = lastDirector(ctx.chat);
+        const anchor = { chat: sourceKey(ctx), message, swipe, text: message?.mes, record };
+        const undoMerge = record?.mergeUndo?.length ? 'Undo merge · Message ' + (index + 1) : '';
+        return { ...getOptions(ctx), pins, edits, position, anchor, undoMerge, busy: Boolean(pending) };
     }
 
     // Save only the affected entries. An undo is a new change on this
@@ -135,6 +147,31 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         if (anchor && (sourceKey(ctx) !== anchor.chat || message !== anchor.message
             || message?.swipe_id !== anchor.swipe || message?.mes !== anchor.text)) {
             throw new Error('The message changed. Reopen the entry to save it on the current message.');
+        }
+        const merging = patch.changes?.some(c => c.from && c.combined);
+        if (merging || patch.undoMerge || patch.changes?.some(c => c.field === '$observation')) {
+            const { record, index } = lastDirector(ctx.chat);
+            if (pending || (anchor && anchor.record !== record)) throw new Error('The Codex changed. Review the latest records.');
+            for (const change of patch.changes ?? []) {
+                if (change.field !== '$observation') continue;
+                const { world } = compute();
+                const { choice, observation, name, target } = change.value;
+                if (!world.unresolved?.some(item => item.id === observation)
+                    || (choice === 'assign' && !world.npcs.some(n => n.id === target && n.name === name))
+                    || (choice === 'create' && world.npcs.some(n => n.name === name))) {
+                    throw new Error('Observation changed. Reopen the Codex.');
+                }
+            }
+            if (patch.undoMerge) {
+                const undo = record?.mergeUndo?.at(-1);
+                if (!undo || !anchor) throw new Error('This merge is no longer the latest change.');
+                const restored = { swipe: record.swipe, changes: record.changes.slice(0, undo.length),
+                    pins: undo.pins, edits: undo.edits, mergeUndo: record.mergeUndo.slice(0, -1) };
+                try {
+                    await saveRecord(ctx, ctx.chat[index], 'wbu_director', restored);
+                } finally { refresh(); }
+                return;
+            }
         }
         if (!message) {
             // No timeline yet. Use the same baseline as older chats.
@@ -155,6 +192,13 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
         }
         const previous = activeRecord(message, 'wbu_director');
         const record = { ...previous, swipe: message.swipe_id };
+        if (merging) {
+            // Reuse the existing change log, retaining only the overwritten
+            // pin and lock maps for this message. Never snapshot the chat.
+            record.mergeUndo = [...(previous?.mergeUndo ?? []), {
+                length: previous?.changes?.length ?? 0, pins: previous?.pins, edits: previous?.edits,
+            }].slice(-20);
+        } else delete record.mergeUndo;
         if (patch.changes?.length) record.changes = [...(previous?.changes ?? []), ...patch.changes];
         if (patch.pins) record.pins = { ...previous?.pins, ...patch.pins };
         if (patch.edits) {
@@ -307,7 +351,12 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
                 return reason + ' Retry message ' + (index + 1) + '.';
             }
             // Only the extension can opt records into explicit identity linking.
-            if (!options.hudOnly) update.identityVersion = 1;
+            if (!options.hudOnly) {
+                update.identityVersion = 1;
+                // Save the preference on this report so changing it cannot
+                // retroactively merge or split profiles on earlier turns.
+                if (options.reviewMerges) update.reviewMerges = true;
+            }
             const record = makeStored(message, update);
             const key = options.hudOnly ? 'wbu_hud' : 'wbu_codex';
             await saveRecord(getContext(), message, key, record);

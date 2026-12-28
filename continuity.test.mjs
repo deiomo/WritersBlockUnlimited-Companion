@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTracker, chatSettings } from './tracker.js';
 import { makeStored, storedUpdate, recentText, replayWorld, createWorld } from './core.js';
-import { editProfile, mergePlan, locksFor } from './continuity.js';
+import { editProfile, mergePlan, mergeBatch, locksFor } from './continuity.js';
 import { budgetedPrompt, buildWorldPrompt, fieldsFor } from './prompt.js';
 
 function host(options = {}) {
@@ -273,4 +273,57 @@ test('history reflects AI changes on the active swipe even after a same-message 
     message.swipe_id = 1;
     assert.deepEqual(tracker.historyAt(2), []);
     assert.deepEqual(tracker.timeline().missing, [2]);
+});
+
+test('batch review validates disjoint current pairs and undo replays later observations with original locks', async () => {
+    const { ctx, tracker, world, add } = host();
+    add('First meeting.', { identityVersion: 1, npcs: [{ name: 'Ren', role: 'Guard' }, { name: 'Ren Vale', role: 'Baker' }],
+        locations: [{ name: 'Inn', vibe: 'Cozy' }, { name: 'Lodge', layout: 'Stairs' }] });
+    await tracker.saveDirector({ pins: { ren: 'major' }, edits: { npcs: { ren: { name: 'Ren', tone: 'Soft' } } } });
+    const options = tracker.directorOptions();
+    const pairs = ['npcs', 'locations'].map(kind => {
+        const [source, target] = world()[kind];
+        return { kind, target, source, take: new Set(['role']) };
+    });
+    assert.throws(() => mergeBatch(world(), [pairs[0], pairs[0]], options), /only once/);
+    const stale = structuredClone(pairs);
+    stale[1].source.vibe = 'Changed';
+    assert.throws(() => mergeBatch(world(), stale, options), /changed/);
+    await tracker.saveDirector(mergeBatch(world(), pairs, options), options.anchor);
+    assert.equal(world().npcs.length, 1);
+    assert.equal(world().npcs[0].role, 'Guard');
+    assert.equal(world().locations.length, 1);
+    add('Later', { npcs: [{ name: 'Ren', condition: 'Injured' }] });
+    ctx.chat = JSON.parse(JSON.stringify(ctx.chat));
+    tracker.reset();
+    const undo = tracker.directorOptions();
+    assert.match(undo.undoMerge, /Undo merge/);
+    ctx.saveChat = async () => false;
+    await assert.rejects(tracker.saveDirector({ undoMerge: true }, undo.anchor), /save failed/);
+    assert.equal(world().npcs.length, 1);
+    ctx.saveChat = async () => true;
+    await tracker.saveDirector({ undoMerge: true }, undo.anchor);
+    assert.equal(world().locations.length, 2);
+    assert.equal(world().npcs.length, 2);
+    const ren = world().npcs.find(n => n.name === 'Ren');
+    assert.equal(ren.tone, 'Soft');
+    assert.equal(ren.condition, 'Injured');
+    assert.equal(ren.majorWhy, 'pinned');
+    await assert.rejects(tracker.saveDirector({ undoMerge: true }, undo.anchor), /changed/);
+});
+
+test('batch review leaves private identities and oversized unions untouched', () => {
+    const { add, tracker, world } = host();
+    add('Two people', { identityVersion: 1, npcs: [{ name: 'Vela' }, { name: 'Fox' }] });
+    const data = world();
+    const [source, target] = data.npcs;
+    const pairs = [{ kind: 'npcs', source, target }];
+    const options = tracker.directorOptions();
+    source.identity = { status: 'confirmed', public: false };
+    assert.throws(() => mergeBatch(data, pairs, options), /private identities/);
+    delete source.identity;
+    source.tags = Array.from({ length: 64 }, (_, i) => 'Trait ' + i);
+    target.tags = ['Another trait'];
+    assert.throws(() => mergeBatch(data, pairs, options), /oversized/);
+    assert.equal(data.npcs.length, 2);
 });

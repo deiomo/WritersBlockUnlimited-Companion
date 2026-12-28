@@ -1,3 +1,4 @@
+import { reviewNames, resolveObservation } from './identityReview.js';
 // Adapted from VOHAD and Momentum Companion world trackers.
 import { nameKey, hashString, isSystemMessage } from './text.js';
 import { LISTS, SCALES, SIMULATION, profileFields, profileNames } from './profiles.js';
@@ -201,7 +202,10 @@ export function normalizeUpdate(raw, options = {}, replay = false) {
     const links = asArray(pick('identities')).slice(0, 12).map(cleanIdentity).filter(link => link &&
         !ignored(link.kind, { name: link.from }, options) && !ignored(link.kind, { name: link.name }, options));
     if (links.length) update.identities = links;
-    if (replay && raw.identityVersion === 1) update.identityVersion = 1;
+    if (replay && raw.identityVersion === 1) {
+        update.identityVersion = 1;
+        if (raw.reviewMerges === true) update.reviewMerges = true;
+    }
     const snapshot = pick('hud');
     const time = clockTime(snapshot?.time) || clockTime(update.scene?.time);
     if (time && update.scene?.time) update.scene.time = time;
@@ -222,7 +226,7 @@ export const NAME_TITLES = new Set(['the', 'a', 'an', 'old', 'big', 'little', 'y
 /** "Jimble" for "Jimble Pebblesworth": the first word of a longer name, when it can stand alone. */
 export function shortName(name) {
     const words = String(name ?? '').trim().split(/\s+/);
-    if (words.length < 2) return '';
+    if (words.length < 2 || /^#?\d+$/.test(words.at(-1))) return '';
     const first = words[0].replace(/[^\p{L}\p{N}'-]/gu, '');
     return first.length >= 3 && !NAME_TITLES.has(first.toLowerCase()) ? first : '';
 }
@@ -307,7 +311,7 @@ function mergeEntities(list, entries, max, at, { shortNames = false, protect = n
             if (aliases.length) found.aliases = [...new Set(aliases)].slice(0, MANUAL_LIST_LIMIT).join(', ');
             continue;
         }
-        const alias = shortNames && (!strict || isOneWord(entry.name)) ? findByShortName(list, entry) : null;
+        const alias = shortNames && !strict ? findByShortName(list, entry) : null;
         if (alias) {
             const { found: known, keepName } = alias;
             const oldName = known.name;
@@ -487,6 +491,12 @@ export function rankNpcs(world, names = {}) {
 /** Applies one update to the world (mutates it). Given fields replace old ones; NPCs, places and news merge by name. */
 export function applyUpdate(world, update, at = 0, names = null) {
     if (!update) return world;
+    if (update.identityVersion === 1 && update.npcs?.length) {
+        update = { ...update, npcs: reviewNames(world, update.npcs, at, {
+            shortName, aliases: n => profileNames(n).slice(1), hash: hashString, origin: names?.seed,
+            links: update.identities,
+        }) };
+    }
     if (update.hud) world.hud = update.hud;
     if (update.scene) world.scene = update.scene;
     if (update.alife) world.alife = update.alife;
@@ -700,6 +710,13 @@ function applyChanges(state, changes, options, index) {
         if (kind === 'news' && !options.news) continue;
         const list = world[kind];
         let entry = findEntity(list, { name });
+        if (field === '$observation' && kind === 'npcs' && value) {
+            resolveObservation(world, value, (row, create) => {
+                if (create) list.push(stamp({ ...row, updatedAt: index }, kind, index));
+                else applyUpdate(world, { npcs: [row], identityVersion: 1 }, index, state);
+            });
+            continue;
+        }
         if (field === '$identity' && kind !== 'news') {
             const link = cleanIdentity({ ...value, kind, from: name });
             if (link) applyIdentity(state, link, index, '', true);
@@ -724,7 +741,12 @@ function applyChanges(state, changes, options, index) {
             const fields = normalizeProfile(kind, combined, options);
             if (!fields) continue;
             const source = list.find(item => norm(item.name) === norm(from));
-            if (source) list.splice(list.indexOf(source), 1);
+            if (source) {
+                for (const row of list) {
+                    if (entry && row.apart?.includes(source.id)) row.apart = row.apart.map(id => id === source.id ? entry.id : id);
+                }
+                list.splice(list.indexOf(source), 1);
+            }
             if (!entry || entry === source) list.push(entry = {});
             inheritHistory(entry, source);
             const seen = [...new Set([...(entry.seen ?? []), ...(source?.seen ?? [])])];
@@ -801,7 +823,16 @@ function redirect(update, redirects) {
 }
 
 function resolveIdentities(state, update, at, story, seed) {
-    for (const link of update.identities) {
+    for (const report of update.identities) {
+        // Never resolve two competing confirmations by array order.
+        const disputed = report.status === 'confirmed' && update.identities.some(other => {
+            if (other.kind !== report.kind || other === report) return false;
+            const labels = [norm(report.from), norm(report.name)];
+            const a = norm(other.from), b = norm(other.name);
+            if (a === labels[0] && b === labels[1]) return other.status !== 'confirmed';
+            return other.status === 'confirmed' && (labels.includes(a) || labels.includes(b));
+        });
+        const link = disputed ? { ...report, status: 'suspected' } : report;
         const { kind, from, name } = link;
         const list = state.world[kind];
         const incoming = update[kind];
@@ -811,7 +842,7 @@ function resolveIdentities(state, update, at, story, seed) {
             && !state.redirects[kind].has(norm(from)) && !list.some(item => entityKeys(item).other.includes(norm(from)))) {
             list.push(stamp({ name: from }, kind, at, seed));
         }
-        if (applyIdentity(state, link, at, story) || !name) continue;
+        if (applyIdentity(state, link, at, story, false, update.reviewMerges) || !name) continue;
         // Inconsistent model output can contain the proposed name twice.
         // Do not let a second field silently turn a claim into an alias.
         const existing = list.some(row => norm(row.name) === norm(name));

@@ -72,7 +72,7 @@ export function mergePlan(kind, target, source, options, take = new Set()) {
         } else if (field === 'notes' && !locked && !otherLocked) {
             value = unique([a, b]).join('\n');
         } else if ((a || locked) && (b || otherLocked) && !equal(a, b)) {
-            conflicts.push({ field, a: formText(a), b: formText(b) });
+            conflicts.push({ field, a: formText(a), b: formText(b), locked, otherLocked });
             value = take.has(field) ? b : a;
         }
         if (value != null && value !== '') combined[field] = value;
@@ -97,7 +97,9 @@ export function mergePlan(kind, target, source, options, take = new Set()) {
     if (pin) pins[keep] = options.pins[pin];
     if (Object.keys(locks).length > 1) edits[keep] = locks;
     const changes = [{ kind, name: target.name, from: source.name, combined }];
-    return { conflicts, combined, overflow, patch: { changes, edits: { [kind]: edits }, pins } };
+    const block = [target, source].some(e => e.identity?.status === 'confirmed' && !e.identity.public)
+        ? 'Resolve private identities before merging profiles.' : '';
+    return { conflicts, combined, overflow, block, patch: { changes, edits: { [kind]: edits }, pins } };
 }
 
 export function differences(before, after, options) {
@@ -132,4 +134,32 @@ export function differences(before, after, options) {
         for (const item of left.values()) compare(kind, [], item, null);
     }
     return changes;
+}
+
+// A batch uses the same field decisions as single-profile review. Recheck
+// every pair against the current replay before writing one director record.
+export function mergeBatch(world, pairs, options) {
+    const patch = { changes: [], edits: { npcs: {}, locations: {} }, pins: {} };
+    const used = new Set();
+    for (const { kind, target, source, take } of pairs) {
+        for (const entry of [target, source]) {
+            if (!entry?.id) throw new Error('Choose two current profiles.');
+            const current = world[kind].find(row => row.id === entry.id);
+            if (!equal(entry, current)) throw new Error('Profiles changed. Review the latest records.');
+            if (used.has(entry.id)) throw new Error('Select each profile only once per batch.');
+            used.add(entry.id);
+        }
+        const plan = mergePlan(kind, target, source, options, take);
+        if (plan.block || plan.overflow) throw new Error(plan.block || 'Shorten oversized lists or notes before merging.');
+        const edits = patch.edits[kind];
+        const changes = plan.patch.edits[kind];
+        if (Object.keys(changes).some(k => Object.hasOwn(edits, k))
+            || Object.keys(plan.patch.pins).some(k => Object.hasOwn(patch.pins, k))) {
+            throw new Error('These pairs share an override. Review them separately.');
+        }
+        Object.assign(edits, changes);
+        Object.assign(patch.pins, plan.patch.pins);
+        patch.changes.push(...plan.patch.changes);
+    }
+    return patch;
 }
