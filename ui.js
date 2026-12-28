@@ -1,7 +1,7 @@
 import { observationRows } from './observationUi.js';
 import { fieldsFor, relatedNotes } from './prompt.js';
 import { STATES, LIFE_STATES, suggestions } from './identity.js';
-import { nameKey } from './text.js';
+import { profileKey } from './text.js';
 import { PROFILES, LABELS, LISTS, SCALES, SIMULATION, formText, profileNames, profileText } from './profiles.js';
 import { editProfile, locksFor, mergePlan, mergeBatch } from './continuity.js';
 import { drawVisuals } from './visuals.js';
@@ -221,13 +221,13 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
         sidebar.hidden = tabs.hidden = true;
         editor(pane, { kind, entry, options, draft, cancel: draw,
             async save(clean, fields, locked) {
-                const key = nameKey(clean.name);
-                if (!entry && getWorld()[kind].some(item => profileNames(item).some(n => nameKey(n) === key))) {
+                const key = profileKey(clean.name);
+                if (!entry && getWorld()[kind].some(item => profileNames(item).some(n => profileKey(n) === key))) {
                     throw new Error('That name already exists. Edit the existing entry or choose another name.');
                 }
                 const patch = editProfile(kind, entry, clean, fields, locked, options);
                 await change(patch, options.anchor);
-                selected = nameKey(clean.name);
+                selected = profileKey(clean.name);
                 search.value = '';
                 draw();
             },
@@ -350,7 +350,7 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
                 const patch = mergeBatch(getWorld(), [{ kind, target, source: sources[select.value], take }], getOptions());
                 await change(patch, options.anchor);
                 search.value = '';
-                selected = nameKey(target.name);
+                selected = profileKey(target.name);
                 draw();
             } catch (error) {
                 submit.disabled = false;
@@ -426,13 +426,13 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
         form.append(publicRow, el('small', '', 'Leave the witness list empty for a private identity. Changes follow ' + options.position + '.'), error, actions);
         form.onsubmit = async event => {
             event.preventDefault();
-            const key = nameKey(name.value);
+            const key = profileKey(name.value);
             const confirmed = status.value === 'confirmed';
             if (!key && status.value !== 'unknown') {
                 error.textContent = 'Enter a name.';
                 return;
             }
-            if (confirmed && world[kind].some(row => row !== entry && profileNames(row).some(n => nameKey(n) === key))) {
+            if (confirmed && world[kind].some(row => row !== entry && profileNames(row).some(n => profileKey(n) === key))) {
                 error.textContent = 'That name belongs to another entry. Use Merge duplicate to review the two profiles first.';
                 return;
             }
@@ -441,7 +441,7 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             save.disabled = true;
             try {
                 await change({ changes: [{ kind, name: entry.name, field: '$identity', value }] }, options.anchor);
-                selected = confirmed ? key : nameKey(entry.name);
+                selected = confirmed ? key : profileKey(entry.name);
                 search.value = '';
                 draw();
             } catch (problem) {
@@ -549,11 +549,11 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             };
             previous.append(el('small', '', 'Before'), showValue(before), el('small', '', 'After'), showValue(after));
             group.append(previous);
-            const current = name ? world[section].find(e => nameKey(e.name) === nameKey(name)) : world[section];
+            const current = name ? world[section].find(e => profileKey(e.name) === profileKey(name)) : world[section];
             const locks = name && section !== 'news' ? locksFor(section, current, options) : {};
             const whole = field === '$entry';
             const locked = whole ? current && overrideKey(current, options.edits?.[section]) : Object.hasOwn(locks, field);
-            const renamed = name && !current && world[section].some(e => profileNames(e).some(n => nameKey(n) === nameKey(name)));
+            const renamed = name && !current && world[section].some(e => profileNames(e).some(n => profileKey(n) === profileKey(name)));
             const restored = whole ? Boolean(current) === Boolean(before)
                 : JSON.stringify(current?.[field] ?? null) === JSON.stringify(before);
             if (field === 'name' && section !== 'news') group.append(el('small', '', 'Use Update identity to correct a revealed name.'));
@@ -583,6 +583,10 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
     }
 
     function showLibrary(world, options) {
+        for (const merge of world.suspendedMerges ?? []) {
+            pane.append(el('p', 'wbu-error', 'Message ' + (merge.at + 1) + ' · Merge paused for ' +
+                merge.from + ' and ' + merge.name + '. The original profiles changed. Review the pair again.'));
+        }
         if (world.unresolved?.length) {
             pane.append(el('h3', '', 'Unresolved names'), ...observationRows(world, async value => {
                 await change({ changes: [{ kind: 'npcs', name: value.name, field: '$observation', value }] }, options.anchor);
@@ -662,7 +666,7 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
             const save = names => configure({ ignored: { ...options.ignored, [category]: names } });
             const line = el('form', 'wbu-actions wbu-ignore');
             const add = button('Ignore', () => {
-                if (nameKey(input.value) && !rows.some(n => nameKey(n) === nameKey(input.value))) save([...rows, input.value.trim()]);
+                if (profileKey(input.value) && !rows.some(n => profileKey(n) === profileKey(input.value))) save([...rows, input.value.trim()]);
             });
             add.disabled = options.busy;
             line.addEventListener('submit', event => { event.preventDefault(); add.click(); });
@@ -757,11 +761,11 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
                 || [item.identity?.from, item.identity?.name, item.identity?.status, item.relevance].some(s => s?.toLowerCase().includes(query));
         })
             .sort((a, b) => Number(!!b.major) - Number(!!a.major) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-        const entry = entries.find(e => nameKey(e.name) === selected) ?? entries[0];
-        selected = nameKey(entry?.name);
+        const entry = entries.find(e => profileKey(e.name) === selected) ?? entries[0];
+        selected = profileKey(entry?.name);
         list.replaceChildren(...entries.map(item => {
             const pick = button((item.major ? '★ ' : '') + item.name, () => {
-                selected = nameKey(item.name);
+                selected = profileKey(item.name);
                 draw();
             });
             pick.setAttribute('aria-pressed', String(item === entry));
@@ -774,7 +778,7 @@ export function openCodex({ getWorld, getOptions, change, configure, draft, getP
         pane.append(el('h3', '', entry.name));
         const actions = el('div', 'wbu-actions');
         if (kind === 'npcs') {
-            const pinned = overrideKey(entry, options.pins);
+            const pinned = overrideKey(entry, options.pins, world.npcs);
             actions.append(el('small', '', entry.major ? 'Major' : 'Minor'));
             for (const tier of pinned ? [null] : ['major', 'minor']) {
                 actions.append(button(tier ? 'Pin ' + tier : 'Unpin', () => {

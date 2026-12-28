@@ -1,6 +1,6 @@
 import { ignored, normalizeProfile, triggers } from './core.js';
 import { profileText } from './profiles.js';
-import { nameKey } from './text.js';
+import { profileKey } from './text.js';
 
 const kinds = ['npcs', 'locations'];
 const format = 'wbu-profiles-1';
@@ -39,14 +39,14 @@ export function importPlan(data, world, options) {
     let skipped = 0;
     for (const kind of kinds) {
         if (data[kind].length > 1000) throw new Error('Import up to 1,000 profiles per category at a time.');
-        const used = new Set(world[kind].flatMap(triggers).map(nameKey));
+        const used = new Set(world[kind].flatMap(triggers).map(profileKey));
         for (const raw of data[kind]) {
             const value = normalizeProfile(kind, raw, {});
-            if (!value || ignored(kind, value, options) || triggers(value).some(n => used.has(nameKey(n)))) {
+            if (!value || ignored(kind, value, options) || triggers(value).some(n => used.has(profileKey(n)))) {
                 skipped++;
                 continue;
             }
-            triggers(value).forEach(n => used.add(nameKey(n)));
+            triggers(value).forEach(n => used.add(profileKey(n)));
             changes.push({ kind, name: value.name, field: '$entry', value });
         }
     }

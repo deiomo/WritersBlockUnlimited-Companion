@@ -4,7 +4,7 @@ import { ALIFE_FIELDS, SCENE_FIELDS, overrideKey, normalizeProfile, MANUAL_LIST_
 import { fieldsFor } from './prompt.js';
 import { hudKeys } from './hudData.js';
 import { LISTS, SIMULATION, profileNames, formText } from './profiles.js';
-import { nameKey } from './text.js';
+import { profileKey } from './text.js';
 
 const profiles = ['npcs', 'locations'];
 const equal = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -22,7 +22,7 @@ export function locksFor(kind, entry, options) {
 }
 
 export function editProfile(kind, entry, clean, fields, locked, options) {
-    const key = (entry && overrideKey(entry, options.edits?.[kind])) || nameKey(clean.name);
+    const key = (entry && overrideKey(entry, options.edits?.[kind])) || profileKey(clean.name);
     const previous = locksFor(kind, entry, options);
     const locks = { ...previous };
     const changes = [];
@@ -45,14 +45,14 @@ export function editProfile(kind, entry, clean, fields, locked, options) {
 }
 
 export function mergePlan(kind, target, source, options, take = new Set()) {
-    if (!profiles.includes(kind) || !source || !target || nameKey(source.name) === nameKey(target.name)) {
+    if (!profiles.includes(kind) || !source || !target || profileKey(source.name) === profileKey(target.name)) {
         throw new Error('Choose two different profiles.');
     }
     const first = locksFor(kind, target, options);
     const second = locksFor(kind, source, options);
     const alias = kind === 'npcs' ? 'aliases' : 'keys';
     const names = unique([source.name, source.fullName, ...(target[alias] || '').split(', '), ...(source[alias] || '').split(', ')])
-        .filter(n => nameKey(n) !== nameKey(target.name));
+        .filter(n => profileKey(n) !== profileKey(target.name));
     // Setting custom location keys replaces normal name matching. Keep the
     // canonical name searchable after introducing a duplicate name.
     if (kind === 'locations') names.push(target.name);
@@ -85,21 +85,23 @@ export function mergePlan(kind, target, source, options, take = new Set()) {
     }
     const overflow = names.length > MANUAL_LIST_LIMIT || (combined.notes?.length ?? 0) > MANUAL_NOTES_LIMIT
         || Object.values(combined).some(value => Array.isArray(value) && value.length > MANUAL_LIST_LIMIT);
-    const keep = nameKey(target.name);
+    const keep = profileKey(target.name);
     const edits = {}, pins = {};
     for (const item of [source, target]) {
         const key = overrideKey(item, options.edits?.[kind]);
         if (key) edits[key] = null;
-        const pin = kind === 'npcs' && overrideKey(item, options.pins);
+        const pin = kind === 'npcs' && overrideKey(item, options.pins, [source, target]);
         if (pin) pins[pin] = null;
     }
-    const pin = kind === 'npcs' && (overrideKey(target, options.pins) || overrideKey(source, options.pins));
+    const pin = kind === 'npcs' && (overrideKey(target, options.pins, [source, target]) || overrideKey(source, options.pins, [source, target]));
     if (pin) pins[keep] = options.pins[pin];
     if (Object.keys(locks).length > 1) edits[keep] = locks;
-    const changes = [{ kind, name: target.name, from: source.name, combined }];
-    const block = [target, source].some(e => e.identity?.status === 'confirmed' && !e.identity.public)
+    const overrides = { edits: { [kind]: edits }, pins };
+    const changes = [{ kind, name: target.name, from: source.name, combined,
+        sourceId: source.id, targetId: target.id, overrides }];
+    const block = [target, source].some(e => e.privateNames?.length || (e.identity?.status === 'confirmed' && !e.identity.public))
         ? 'Resolve private identities before merging profiles.' : '';
-    return { conflicts, combined, overflow, block, patch: { changes, edits: { [kind]: edits }, pins } };
+    return { conflicts, combined, overflow, block, patch: { changes, ...overrides } };
 }
 
 export function differences(before, after, options) {
@@ -122,10 +124,10 @@ export function differences(before, after, options) {
     compare('hud', hudKeys(options), before.hud, after.hud);
     if (options.alife) compare('alife', ALIFE_FIELDS, before.alife, after.alife);
     for (const kind of [...profiles, ...(options.news ? ['news'] : [])]) {
-        const left = new Map(before[kind].map(item => [nameKey(item.name), item]));
+        const left = new Map(before[kind].map(item => [profileKey(item.name), item]));
         for (const item of after[kind]) {
             const original = item.id && before[kind].find(row => row.id === item.id);
-            const key = original ? nameKey(original.name) : profileNames(item).map(nameKey).find(k => left.has(k));
+            const key = original ? profileKey(original.name) : profileNames(item).map(profileKey).find(k => left.has(k));
             const fields = fieldsFor(kind, options);
             if (kind === 'npcs') fields.push('tier');
             compare(kind, fields, left.get(key), item);

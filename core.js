@@ -1,6 +1,6 @@
-import { reviewNames, resolveObservation } from './identityReview.js';
+import { reviewNames, resolveObservation, bindObservations, finishObservations, recordFields } from './identityReview.js';
 // Adapted from VOHAD and Momentum Companion world trackers.
-import { nameKey, hashString, isSystemMessage } from './text.js';
+import { nameKey, profileKey, savedKey, hashString, isSystemMessage } from './text.js';
 import { LISTS, SCALES, SIMULATION, profileFields, profileNames } from './profiles.js';
 import { cleanHud, clockTime, hudKeys } from './hudData.js';
 import { readVisuals, VISUALS } from './visuals.js';
@@ -19,7 +19,7 @@ const MAX_ENTRIES = { npcs: 300, locations: 200, news: 150 };
 const FIELD_LENGTH = 600;
 const LIST_LENGTH = 8;
 
-const norm = nameKey;
+const norm = profileKey;
 
 function cleanText(value, max = FIELD_LENGTH) {
     if (value === null || value === undefined || typeof value === 'boolean') return '';
@@ -42,7 +42,7 @@ function cleanList(value, commas = false, limit = LIST_LENGTH) {
 
 /** Field names as AIs write them, e.g. "A-Life", "color", "NPCs present". */
 function fieldKey(raw) {
-    const key = norm(raw);
+    const key = nameKey(raw);
     const aliases = {
         alifestatus: 'alife', npcspresent: 'npcs', presentnpcs: 'npcs', npc: 'npcs',
         place: 'location', cast: 'npcs', characters: 'npcs', appearance: 'look',
@@ -69,7 +69,7 @@ const legacyFields = {
     nickname: 'aliases', physiology: 'look', sociology: 'role', traits: 'tags',
     voice: 'tone', relationships: 'connection', atmosphere: 'vibe', region: 'partOf', landmarks: 'objects',
 };
-const fieldNames = new Map([...NPC_FIELDS, ...LOCATION_FIELDS, ...NEWS_FIELDS].map(key => [norm(key), key]));
+const fieldNames = new Map([...NPC_FIELDS, ...LOCATION_FIELDS, ...NEWS_FIELDS].map(key => [nameKey(key), key]));
 const oldNotes = new Set(['psychology', 'irrationality', 'strengths', 'weaknesses', 'backstory']);
 
 // Explicitly combined profiles can hold multiple lists. Keep the smaller
@@ -129,7 +129,7 @@ function cleanEntity(raw, fields, replay = false, manual = false) {
     if (!manual && fields !== NEWS_FIELDS && raw.changeReason) entity.changeReason = cleanText(raw.changeReason, 250);
     if (fields === NPC_FIELDS) {
         // The tracker AI's word on how much the NPC matters (see rankNpcs).
-        const word = Object.entries(raw).find(([key]) => ['tier', 'importance', 'rank'].includes(norm(key)))?.[1];
+        const word = Object.entries(raw).find(([key]) => ['tier', 'importance', 'rank'].includes(nameKey(key)))?.[1];
         const tier = cleanTier(word);
         if (tier) entity.tier = tier;
     }
@@ -179,7 +179,7 @@ export function ignored(kind, entry, options) {
 /** Turns any AI-shaped update into the one shape the trackers use. */
 export function normalizeUpdate(raw, options = {}, replay = false) {
     if (!raw || typeof raw !== 'object') return null;
-    const pick = (...keys) => raw[Object.keys(raw).find((k) => keys.includes(norm(k)))];
+    const pick = (...keys) => raw[Object.keys(raw).find((k) => keys.includes(nameKey(k)))];
     if (options.hudOnly) {
         const hud = cleanHud(pick('hud'), options);
         return hud ? { hud } : null;
@@ -299,6 +299,7 @@ function mergeEntities(list, entries, max, at, { shortNames = false, protect = n
         if (matches.length > 1) continue;
         const found = exact ?? (strict ? matches[0] : findEntity(list, entry));
         if (found) {
+            recordFields(found, entry, at);
             if (kind) prepareChanges(found, entry, at, redirects, edits?.[overrideKey(found, edits)]);
             delete entry.changeReason;
             if (kind === 'locations' && found.identity?.status === 'confirmed' && entry.keys) {
@@ -315,6 +316,7 @@ function mergeEntities(list, entries, max, at, { shortNames = false, protect = n
         if (alias) {
             const { found: known, keepName } = alias;
             const oldName = known.name;
+            recordFields(known, entry, at);
             prepareChanges(known, entry, at, redirects, edits?.[overrideKey(known, edits)]);
             delete entry.changeReason;
             const { name, ...rest } = entry;
@@ -330,9 +332,10 @@ function mergeEntities(list, entries, max, at, { shortNames = false, protect = n
             continue;
         }
         if (kind) {
-            const manualDate = edits?.[label] ? (editDates?.[label] ?? -1) : at;
-            if (manualDate < at) stamp(entry, kind, manualDate);
-            else stamp(entry, kind, at, seed);
+            const edit = savedKey(entry.name, edits);
+            const manualDate = edit ? (editDates?.[edit] ?? -1) : at;
+            if (manualDate < at) stamp(entry, kind, manualDate, '', list);
+            else stamp(entry, kind, at, seed, list);
             if (entry.bonds) entry.bonds = combineBonds([], entry.bonds, redirects);
         }
         delete entry.changeReason;
@@ -465,12 +468,22 @@ function noteEvidence(world, update) {
 }
 
 // Pins and edits can predate the first use of a character's full name.
-export function overrideKey(entry, rows = {}) {
-    return profileNames(entry).map(norm).find(key => key && Object.hasOwn(rows, key));
+export function overrideKey(entry, rows = {}, roster) {
+    for (const name of profileNames(entry)) {
+        const key = savedKey(name, rows, roster);
+        if (key) return key;
+    }
 }
 
-function majorWhy(npc, { pins = {} } = {}) {
-    const pin = overrideKey(npc, pins);
+function observationLocks(edits) {
+    return target => {
+        const key = overrideKey(target, edits);
+        return key ? Object.keys(edits[key]).filter(k => k !== 'name') : [];
+    };
+}
+
+function majorWhy(npc, { pins = {} } = {}, roster) {
+    const pin = overrideKey(npc, pins, roster);
     if (pin) return pins[pin] === 'major' ? 'pinned' : '';
     if ((npc.seen?.length ?? 0) >= MAJOR_SCENES) return 'recurring';
     if (npc.goals) return 'story thread';
@@ -481,7 +494,7 @@ function majorWhy(npc, { pins = {} } = {}) {
 /** Sets `major` and `majorWhy` on every NPC (mutates them). */
 export function rankNpcs(world, names = {}) {
     for (const npc of world.npcs) {
-        const why = majorWhy(npc, names);
+        const why = majorWhy(npc, names, world.npcs);
         npc.major = Boolean(why);
         npc.majorWhy = why;
     }
@@ -494,14 +507,14 @@ export function applyUpdate(world, update, at = 0, names = null) {
     if (update.identityVersion === 1 && update.npcs?.length) {
         update = { ...update, npcs: reviewNames(world, update.npcs, at, {
             shortName, aliases: n => profileNames(n).slice(1), hash: hashString, origin: names?.seed,
-            links: update.identities,
+            source: names?.source,
         }) };
     }
     if (update.hud) world.hud = update.hud;
     if (update.scene) world.scene = update.scene;
     if (update.alife) world.alife = update.alife;
     // At the cap, minor NPCs go first: a major one is never dropped for a newcomer.
-    const protect = (npc) => Boolean(majorWhy(npc, names ?? {}));
+    const protect = (npc) => Boolean(majorWhy(npc, names ?? {}, world.npcs));
     const common = { seed: names?.seed, strict: update.identityVersion === 1 };
     mergeEntities(world.npcs, update.npcs ?? [], MAX_ENTRIES.npcs, at,
         { ...common, kind: 'npcs', shortNames: true, protect, redirects: names?.redirects?.npcs,
@@ -669,11 +682,11 @@ export function makeStored(message, update) {
 
 // Director changes are per-entry replacements. A null value explicitly
 // releases an earlier pin or override, including a pre-0.6 chat-wide one.
-export function applyDirector(state, changes) {
+export function applyDirector(state, changes, index) {
     if (!changes) return;
     function apply(rows, patch) {
         for (const [key, value] of Object.entries(patch ?? {})) {
-            if (!key || nameKey(key) !== key) continue;
+            if (!key || profileKey(key) !== key) continue;
             if (value === null) delete rows[key];
             else rows[key] = value;
         }
@@ -683,6 +696,12 @@ export function applyDirector(state, changes) {
         if (!changes.edits?.[kind]) continue;
         state.edits[kind] ??= {};
         apply(state.edits[kind], changes.edits[kind]);
+        if (index == null) continue;
+        for (const [key, row] of Object.entries(changes.edits[kind])) {
+            if (!key || profileKey(key) !== key) continue;
+            if (row) state.editDates[kind][key] ??= index;
+            else delete state.editDates[kind][key];
+        }
     }
 }
 
@@ -695,6 +714,10 @@ function applyChanges(state, changes, options, index) {
         if (!change) continue;
         const { kind, name, field, value, from, combined } = change;
         if (options.hudOnly && kind !== 'hud') continue;
+        if (field === '$overrides') {
+            applyDirector(state, change.overrides, index);
+            continue;
+        }
         const section = { scene: SCENE_FIELDS, alife: ALIFE_FIELDS, hud: null };
         if (Object.hasOwn(section, kind)) {
             if (kind !== 'hud' && !section[kind].includes(field)) continue;
@@ -712,11 +735,12 @@ function applyChanges(state, changes, options, index) {
         let entry = findEntity(list, { name });
         if (field === '$observation' && kind === 'npcs' && value) {
             resolveObservation(world, value, (row, create) => {
-                if (create) list.push(stamp({ ...row, updatedAt: index }, kind, index));
+                if (create) list.push(stamp({ ...row, updatedAt: index }, kind, index, '', list));
                 else applyUpdate(world, { npcs: [row], identityVersion: 1 }, index, state);
-            });
+            }, observationLocks(state.edits.npcs));
             continue;
         }
+        if (entry && typeof field === 'string' && !field.startsWith('$')) recordFields(entry, { [field]: value }, index);
         if (field === '$identity' && kind !== 'news') {
             const link = cleanIdentity({ ...value, kind, from: name });
             if (link) applyIdentity(state, link, index, '', true);
@@ -724,8 +748,9 @@ function applyChanges(state, changes, options, index) {
             continue;
         }
         if (['$archive', '$separate'].includes(field) && kind !== 'news') {
-            if (!entry && state.edits[kind]?.[norm(name)]) {
-                entry = stamp({ name }, kind, state.editDates[kind][norm(name)] ?? -1);
+            const edit = !entry && savedKey(name, state.edits[kind]);
+            if (edit) {
+                entry = stamp({ name }, kind, state.editDates[kind][edit] ?? -1, '', list);
                 list.push(entry);
             }
             if (!entry) continue;
@@ -741,6 +766,23 @@ function applyChanges(state, changes, options, index) {
             const fields = normalizeProfile(kind, combined, options);
             if (!fields) continue;
             const source = list.find(item => norm(item.name) === norm(from));
+            // Legacy and pre-chat merges are complete snapshots. New timeline
+            // merges must still have both original profiles, including ones
+            // that only exist as director edits until finish().
+            if (index >= 0 && change.sourceId && change.targetId) {
+                const current = (label, item) => {
+                    if (item) return norm(item.name) === norm(label) ? item : null;
+                    const key = savedKey(label, state.edits[kind]);
+                    if (key) return stamp({ name: label }, kind, state.editDates[kind][key] ?? -1, '', list);
+                };
+                const original = current(name, entry);
+                if (original?.id !== change.targetId || current(from, source)?.id !== change.sourceId) {
+                    (world.suspendedMerges ??= []).push({ at: index, from, name });
+                    continue;
+                }
+                if (!entry) list.push(entry = original);
+                applyDirector(state, change.overrides, index);
+            }
             if (source) {
                 for (const row of list) {
                     if (entry && row.apart?.includes(source.id)) row.apart = row.apart.map(id => id === source.id ? entry.id : id);
@@ -757,8 +799,9 @@ function applyChanges(state, changes, options, index) {
             for (const key of SIMULATION) {
                 if (options[key] && !entry[key] && source?.[key]) entry[key] = source[key];
             }
+            recordFields(entry, fields, index);
             Object.assign(entry, fields, { updatedAt: index });
-            stamp(entry, kind, index);
+            stamp(entry, kind, index, '', list);
             connectNames(state, kind, entry, from, index);
             const aliases = kind === 'npcs' ? 'aliases' : 'keys';
             const redirects = state.redirects[kind];
@@ -775,7 +818,7 @@ function applyChanges(state, changes, options, index) {
             } else {
                 const item = kind === 'news' ? cleanEntity(value, NEWS_FIELDS) : normalizeProfile(kind, value, options);
                 if (item && !entry) {
-                    if (kind !== 'news') stamp(item, kind, index);
+                    if (kind !== 'news') stamp(item, kind, index, '', list);
                     list.push({ ...item, updatedAt: index });
                 }
             }
@@ -801,7 +844,7 @@ function applyChanges(state, changes, options, index) {
             if (!item?.[field]) continue;
             if (!entry) list.push(entry = { name: item.name, updatedAt: index });
             if (kind !== 'news') {
-                stamp(entry, kind, index);
+                stamp(entry, kind, index, '', list);
                 remember(entry, index, field, entry[field], item[field], 'Director correction');
             }
             entry[field] = item[field];
@@ -838,9 +881,10 @@ function resolveIdentities(state, update, at, story, seed) {
         const incoming = update[kind];
         const matches = item => norm(item.name) === norm(from);
         // First introduction and reveal can share one message.
-        if (incoming.some(matches) && !list.some(matches) && !state.edits[kind]?.[norm(from)]
+        const shortOwners = kind === 'npcs' && [...list, ...incoming].some(row => norm(shortName(row.name)) === norm(from));
+        if (!shortOwners && incoming.some(matches) && !list.some(matches) && !savedKey(from, state.edits[kind])
             && !state.redirects[kind].has(norm(from)) && !list.some(item => entityKeys(item).other.includes(norm(from)))) {
-            list.push(stamp({ name: from }, kind, at, seed));
+            list.push(stamp({ name: from }, kind, at, seed, list));
         }
         if (applyIdentity(state, link, at, story, false, update.reviewMerges) || !name) continue;
         // Inconsistent model output can contain the proposed name twice.
@@ -871,9 +915,10 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
             const manual = index === skipDirectorAt ? null : activeRecord(message, 'wbu_director');
             // Tracker writes replace entire records. Avoid serializing every
             // profile in the chat again on each render or generation.
-            if (!cache?.replaceRecords) return JSON.stringify([hud, codex, manual]);
-            if (prior && prior.hud === hud && prior.codex === codex && prior.manual === manual) return prior;
-            return { hud, codex, manual };
+            const origin = JSON.stringify([message?.send_date, message?.swipe_id ?? 0]);
+            if (!cache?.replaceRecords) return JSON.stringify([hud, codex, manual, origin]);
+            if (prior && prior.origin === origin && prior.hud === hud && prior.codex === codex && prior.manual === manual) return prior;
+            return { hud, codex, manual, origin };
         },
         create() {
             const state = {
@@ -891,15 +936,7 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
             // untracked turn. It must never count as an automatic update.
             const before = result.world.hud;
             const manual = index === skipDirectorAt ? null : activeRecord(message, 'wbu_director');
-            if (!options.hudOnly) {
-                applyDirector(result, manual);
-                for (const kind of ['npcs', 'locations']) {
-                    for (const [key, row] of Object.entries(manual?.edits?.[kind] ?? {})) {
-                        if (row) result.editDates[kind][key] ??= index;
-                        else delete result.editDates[kind][key];
-                    }
-                }
-            }
+            if (!options.hudOnly) applyDirector(result, manual, index);
             const eligible = !message.is_user && !isSystemMessage(message) && !isAside(chat, index);
             const include = eligible && index !== skipStoredAt;
             const update = include && storedUpdate(message, options);
@@ -912,7 +949,7 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
                     if (clean?.identities) resolveIdentities(result, clean, index, trackerText(chat, index), seed);
                     redirect(clean, result.redirects);
                     canonicalScene(result.world.scene, result.redirects);
-                    applyUpdate(result.world, clean, index, { pins: result.pins, seed, redirects: result.redirects,
+                    applyUpdate(result.world, clean, index, { pins: result.pins, seed, source: [message.send_date, message.swipe_id ?? 0], redirects: result.redirects,
                         edits: result.edits, editDates: result.editDates,
                         inactiveSince: result.observations.length >= 30 ? result.observations[0] : null });
                     result.observations.push(index);
@@ -939,6 +976,7 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
                 if (update || standalone) result.history.push(index);
                 if (!update && index > 0) result.missing.push(index);
             }
+            bindObservations(result.world, index);
             applyChanges(result, manual?.changes, options, index);
             if (result.world.hud !== before) {
                 result.priorHud = observed !== result.world.hud ? observed : before;
@@ -948,6 +986,7 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
         finish(result) {
             const { world, edits, pins } = result;
             delete world.pending;
+            finishObservations(world, observationLocks(edits.npcs));
             const redirects = result.redirects;
             delete result.redirects;
             if (options.hudOnly) return result;
@@ -961,17 +1000,17 @@ export function replayWorld(chat, { end = chat.length - 1, cache, options = {}, 
                     }
                     if (notes.length) item.notes = [item.notes, ...notes].filter(Boolean).join(' · ');
                 }
-                const overrides = Object.values(edits[kind] ?? {});
-                for (const edit of overrides) {
+                const overrides = Object.entries(edits[kind] ?? {});
+                for (const [key, edit] of overrides) {
                     const entry = normalizeProfile(kind, edit, options);
                     if (!entry) continue;
                     const found = findEntity(world[kind], entry);
-                    const date = result.editDates[kind][norm(entry.name)] ?? -1;
+                    const date = result.editDates[kind][key] ?? -1;
                     if (found) {
                         delete entry.name;
                         Object.assign(found, entry);
                     } else {
-                        world[kind].push(stamp(entry, kind, date));
+                        world[kind].push(stamp(entry, kind, date, '', world[kind]));
                     }
                     const allowed = kind === 'npcs' ? NPC_FIELDS : LOCATION_FIELDS;
                     for (const field of allowed) {

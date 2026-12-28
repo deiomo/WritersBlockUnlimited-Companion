@@ -283,3 +283,41 @@ test('conflicting confirmations, mixed claims and incompatible life states requi
     ] }), discovered()]);
     assert.equal(world.npcs.length, 3);
 });
+
+test('a full name in recent text does not select another person sharing the first name', () => {
+    const world = read([record('They meet.', { npcs: [{ name: 'Tomas Grey', tone: 'Whispers' }, { name: 'Tomas Vale', tone: 'Shouts' }] })]);
+    const body = buildWorldPrompt(world, 'Tomas Grey arrived.');
+    assert.match(body, /Whispers/);
+    assert.doesNotMatch(body, /Shouts/);
+    assert.doesNotMatch(buildWorldPrompt(world, 'Tomas arrived.'), /Shouts|Whispers/);
+});
+
+test('two private reveals keep independent witnesses through rewind and public disclosure', () => {
+    const next = { ...reveal, from: 'Elias Vale', name: 'Rowan Moss', evidence: 'Elias Vale is Rowan Moss.', knownBy: ['Lio'] };
+    const chat = [first(), discovered(), record(next.evidence, { identities: [next], npcs: [{ name: 'Lio' }] })];
+    const scene = (...cast) => record('On the ferry.', { scene: { npcs: ['The Fox', ...cast] } });
+    const view = (...cast) => buildWorldPrompt(read([...chat, scene(...cast)]), 'The Fox');
+    assert.match(view(), /The Fox/);
+    assert.doesNotMatch(view(), /Elias|Rowan/);
+    assert.match(view('Mara'), /Elias Vale/);
+    assert.doesNotMatch(view('Mara'), /Rowan/);
+    assert.match(view('Lio'), /Rowan Moss/);
+    assert.doesNotMatch(view('Lio'), /Elias/);
+    assert.match(buildWorldPrompt(read(chat.slice(0, 2)), 'The Fox'), /Known only to Mara/);
+    chat.push(record(next.evidence, { identities: [{ ...next, public: true }] }));
+    assert.match(view(), /Rowan Moss/);
+    assert.doesNotMatch(view(), /Elias/);
+});
+
+test('pins and locks keep similar spellings distinct and compact legacy edits follow their named owner', () => {
+    const chat = [record('Passengers.', { npcs: [{ name: 'Jin Sun' }, { name: 'Jinsun' }, { name: 'Renée' }, { name: 'Renee' }] })];
+    chat[0].extra.wbu_director = {
+        pins: { jinsun: 'major', 'renée': 'major' },
+        edits: { npcs: { jinsun: { name: 'Jin Sun', tone: 'Quiet' }, 'renée': { name: 'Renée', tone: 'Loud' } } },
+    };
+    const roster = read(chat).npcs;
+    assert.deepEqual(roster.map(n => n.major), [false, true, true, false]);
+    assert.deepEqual(roster.map(n => n.tone), ['Quiet', undefined, 'Loud', undefined]);
+    assert.equal(overrideKey(roster[0], chat[0].extra.wbu_director.pins, roster), undefined);
+    assert.equal(overrideKey(roster[1], chat[0].extra.wbu_director.edits.npcs), undefined);
+});

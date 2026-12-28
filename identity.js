@@ -1,24 +1,24 @@
-import { verifiedIdentity } from './identityReview.js';
+import { recordFields, verifiedIdentity } from './identityReview.js';
 // Message-scoped identity and development data. Rebuilding a shorter timeline
 // never consults later names, relationships or director decisions.
-import { nameKey, hashString } from './text.js';
+import { nameKey, profileKey, savedKey, hashString } from './text.js';
 import { LISTS, profileNames, profileFields, SIMULATION } from './profiles.js';
 
 export const STATES = ['unknown', 'suspected', 'claimed', 'false', 'confirmed'];
 export const LIFE_STATES = ['alive', 'missing', 'deceased'];
 const aliases = kind => kind === 'locations' ? 'keys' : 'aliases';
 const split = value => (value || '').split(',').map(s => s.trim()).filter(Boolean);
-const same = (a, b) => nameKey(a) === nameKey(b);
+const same = (a, b) => profileKey(a) === profileKey(b);
 const valid = (x, max = 60) => typeof x === 'string' ? x.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : '';
-const unique = items => [...new Map(items.filter(Boolean).map(v => [nameKey(v), v])).values()];
+const unique = items => [...new Map(items.filter(Boolean).map(v => [profileKey(v), v])).values()];
 
 export function cleanIdentity(raw) {
     const kind = raw?.kind;
     const status = valid(raw?.status).toLowerCase();
     const from = valid(raw?.from);
     const name = valid(raw?.name);
-    if (!['npcs', 'locations'].includes(kind) || !STATES.includes(status) || !nameKey(from)
-        || (status !== 'unknown' && !nameKey(name))) return null;
+    if (!['npcs', 'locations'].includes(kind) || !STATES.includes(status) || !profileKey(from)
+        || (status !== 'unknown' && !profileKey(name))) return null;
     const people = Array.isArray(raw.knownBy) ? raw.knownBy : split(valid(raw.knownBy, 600));
     return { kind, from, name, status, knownBy: unique(people.map(n => valid(n))).slice(0, 16),
         public: raw.public === true, evidence: valid(raw.evidence, 350) };
@@ -26,9 +26,13 @@ export function cleanIdentity(raw) {
 
 // The first observation provides a reproducible key for legacy records too.
 // Swiping back, reloading and revealing a new name retain that first key.
-export function stamp(entry, kind, at, seed = '') {
+export function stamp(entry, kind, at, seed = '', roster = []) {
     if (!entry.id) {
-        entry.id = kind + '-' + hashString(seed + '|' + nameKey(entry.name)).toString(36) + '-' + nameKey(entry.name);
+        // Existing separate/assign decisions point at the original compact
+        // ID. Disambiguate additional spellings introduced on the same turn.
+        const key = nameKey(entry.name);
+        const base = kind + '-' + hashString(seed + '|' + key).toString(36) + '-' + key;
+        entry.id = roster.some(n => n.id === base) ? base + '-' + hashString(profileKey(entry.name)).toString(36) : base;
         entry.firstSeen = at;
     }
     return entry;
@@ -47,6 +51,7 @@ export function inheritHistory(target, source) {
     target.firstSeen = Math.min(target.firstSeen ?? Infinity, source.firstSeen ?? Infinity);
     if (source.lastSeen != null) target.lastSeen = Math.max(target.lastSeen ?? -1, source.lastSeen);
     if (source.identity && !target.identity) target.identity = source.identity;
+    if (source.privateNames) target.privateNames = [...(target.privateNames ?? []), ...source.privateNames];
     if (source.events) target.events = [...(target.events ?? []), ...source.events].sort((a, b) => a.at - b.at).slice(-60);
     if (source.apart) target.apart = [...new Set([...(target.apart ?? []), ...source.apart])];
     if (source.leads) target.leads = unique([...(target.leads ?? []), ...source.leads]);
@@ -64,8 +69,8 @@ export function combineBonds(prior, changes, redirects = new Map()) {
     const byTarget = new Map();
     for (const line of [...(prior ?? []), ...changes]) {
         const [name, description] = bondParts(line);
-        const target = redirects.get(nameKey(name)) ?? name;
-        byTarget.set(nameKey(target), description ? target + ' — ' + description : target);
+        const target = redirects.get(profileKey(name)) ?? name;
+        byTarget.set(profileKey(target), description ? target + ' — ' + description : target);
     }
     return [...byTarget.values()].slice(-64);
 }
@@ -86,10 +91,10 @@ export function separated(a, b) {
 
 export function suggestions(entry, list, kind) {
     const labels = item => [...profileNames(item), ...(kind === 'locations' ? split(item.keys) : [])];
-    const names = new Set(labels(entry).map(nameKey));
+    const names = new Set(labels(entry).map(profileKey));
     return list.flatMap(other => {
         if (other === entry || separated(entry, other)) return [];
-        const shared = labels(other).find(name => names.has(nameKey(name)));
+        const shared = labels(other).find(name => names.has(profileKey(name)));
         const shorter = kind === 'npcs' && [entry, other].some(person => {
             const alternate = person === entry ? other : entry;
             const word = person.name.split(/\s+/)[0];
@@ -108,31 +113,42 @@ function candidate(entry, name) {
 export function connectNames(state, kind, entry, previous, at) {
     const map = state.redirects[kind];
     for (const [key, to] of map) if (same(to, previous)) map.set(key, entry.name);
-    if (!same(previous, entry.name)) map.set(nameKey(previous), entry.name);
-    map.delete(nameKey(entry.name));
+    if (!same(previous, entry.name)) map.set(profileKey(previous), entry.name);
+    map.delete(profileKey(entry.name));
     if (kind === 'npcs') {
-        for (const person of state.world.npcs) {
+        for (const person of [...state.world.npcs, ...state.world.locations]) {
             if (person.bonds) person.bonds = combineBonds([], person.bonds, map);
-            if (person.identity?.knownBy) person.identity.knownBy = unique(person.identity.knownBy.map(n => map.get(nameKey(n)) ?? n));
+            for (const link of [person.identity, ...(person.privateNames ?? [])]) {
+                if (link?.knownBy) link.knownBy = unique(link.knownBy.map(n => map.get(profileKey(n)) ?? n));
+            }
         }
     }
     remember(entry, at, 'name', previous, entry.name, entry.identity?.evidence);
 }
 
 function alignedLocks(state, kind, oldName, name, manual) {
-    const from = nameKey(oldName), to = nameKey(name);
     const edits = state.edits[kind] ?? {};
-    const a = edits[from], b = edits[to];
+    const from = savedKey(oldName, edits);
+    const target = savedKey(name, edits);
+    const a = from && edits[from], b = target && edits[target];
+    const pin = kind === 'npcs' && savedKey(oldName, state.pins, state.world.npcs);
+    const nextPin = kind === 'npcs' && savedKey(name, state.pins, state.world.npcs);
     if (!manual && a && b && Object.keys(a).some(k => k !== 'name' && Object.hasOwn(b, k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]))) return false;
-    if (!manual && kind === 'npcs' && state.pins[from] && state.pins[to] && state.pins[from] !== state.pins[to]) return false;
-    if (from !== to) {
-        if (a) {
-            edits[to] = { ...a, ...b, name };
-            delete edits[from];
-        }
-        if (kind === 'npcs' && state.pins[from]) {
-            state.pins[to] ??= state.pins[from];
-            delete state.pins[from];
+    if (!manual && pin && nextPin && state.pins[pin] !== state.pins[nextPin]) return false;
+    if (a) {
+        const legacy = from !== profileKey(oldName) && !Object.hasOwn(edits, nameKey(name));
+        const to = target ?? (legacy ? nameKey(name) : profileKey(name));
+        if (from !== to && !target && Object.hasOwn(edits, to)) return false;
+        edits[to] = { ...a, ...b, name };
+        if (from !== to) delete edits[from];
+        const dates = state.editDates?.[kind];
+        if (dates?.[from] != null) dates[to] = dates[from];
+    }
+    if (pin) {
+        const to = nextPin ?? profileKey(name);
+        if (pin !== to) {
+            state.pins[to] ??= state.pins[pin];
+            delete state.pins[pin];
         }
     }
     return true;
@@ -161,12 +177,13 @@ function absorb(target, other, kind, at) {
 export function applyIdentity(state, link, at, story, manual = false, reviewMerges = false) {
     const { kind, name, evidence } = link;
     const list = state.world[kind];
-    const old = state.redirects[kind].get(nameKey(link.from)) ?? link.from;
+    const old = state.redirects[kind].get(profileKey(link.from)) ?? link.from;
     const exact = label => list.find(item => same(item.name, label));
     const possible = list.filter(item => profileNames(item).some(n => same(n, old)));
     let entry = exact(old) ?? (possible.length === 1 ? possible[0] : null);
-    if (!entry && state.edits[kind]?.[nameKey(old)]) {
-        entry = stamp({ name: old }, kind, state.editDates?.[kind]?.[nameKey(old)] ?? -1);
+    const edit = !entry && savedKey(old, state.edits[kind]);
+    if (edit) {
+        entry = stamp({ name: old }, kind, state.editDates?.[kind]?.[edit] ?? -1, '', list);
         list.push(entry);
     }
     if (!entry || (!manual && possible.length > 1 && !exact(old))) return false;
@@ -187,7 +204,7 @@ export function applyIdentity(state, link, at, story, manual = false, reviewMerg
     const names = unique([entry.name, link.from, ...split(entry[key]), ...split(other?.[key]), other?.fullName])
         .filter(n => !same(n, name));
     if (!manual && other && other !== entry) {
-        const privateProfile = [entry, other].some(n => n.identity?.status === 'confirmed' && !n.identity.public);
+        const privateProfile = [entry, other].some(n => n.privateNames?.length || (n.identity?.status === 'confirmed' && !n.identity.public));
         const overflow = [...LISTS].some(k => new Set([...(entry[k] ?? []), ...(other[k] ?? [])]).size > 64)
             || [entry.notes, other.notes].filter(Boolean).join('\n').length > 32000;
         const lifeConflict = entry.lifeState && other.lifeState && entry.lifeState !== other.lifeState;
@@ -205,14 +222,13 @@ export function applyIdentity(state, link, at, story, manual = false, reviewMerg
             if (row.apart?.includes(other.id)) row.apart = row.apart.map(id => id === other.id ? entry.id : id);
         }
         absorb(entry, other, kind, at);
+        recordFields(entry, entry, at);
         list.splice(list.indexOf(other), 1);
     }
     const previous = entry.name;
     const prior = entry.identity;
     entry.name = name;
     if (names.length) entry[key] = names.join(', ');
-    const previousKey = state.editDates?.[kind]?.[nameKey(previous)];
-    if (previousKey != null) state.editDates[kind][nameKey(name)] = previousKey;
     entry.identity = { ...link, at };
     if (prior?.status === 'confirmed' && same(prior.name, name)) {
         entry.identity.at = prior.at;
@@ -222,6 +238,15 @@ export function applyIdentity(state, link, at, story, manual = false, reviewMerg
             entry.identity.public ||= prior.public;
         }
     }
+    // Each reveal has its own audience. Publicising one name does not
+    // authorise disclosure of every earlier cover identity.
+    const restricted = (entry.privateNames ?? []).filter(n => !same(n.name, name));
+    if (prior?.status === 'confirmed' && !prior.public && !same(prior.name, name)) {
+        restricted.push({ name: prior.name, knownBy: prior.knownBy });
+        entry.identity.from = prior.from;
+    }
+    if (restricted.length) entry.privateNames = restricted;
+    else delete entry.privateNames;
     entry.updatedAt = at;
     connectNames(state, kind, entry, previous, at);
     if (same(previous, name)) remember(entry, at, 'identity', prior?.status, 'confirmed', evidence);
@@ -248,35 +273,50 @@ export function identityNote(entry) {
 // Keep the internal relationship target stable while showing each character
 // the name they actually learned. A witness in the scene can use both names.
 export function storyView(world) {
-    const restricted = item => item.identity?.status === 'confirmed' && !item.identity.public;
+    const privateLink = link => link?.status === 'confirmed' && !link.public;
+    const restricted = item => privateLink(item.identity) || item.privateNames?.length;
     const links = world.npcs.filter(restricted);
     const places = world.locations.filter(restricted);
     if (!links.length && !places.length) return world;
     const cast = world.scene?.npcs ?? [];
-    const concealed = list => new Map(list.filter(item =>
-        !item.identity.knownBy.some(witness => cast.some(name => same(name, witness))))
-        .map(item => [nameKey(item.name), item.identity.from]));
+    const known = (link, audience) => link.knownBy.some(witness => audience.some(n => same(n, witness)));
+    function concealed(list, viewer) {
+        const hidden = new Map();
+        for (const item of list) {
+            const link = item.identity;
+            const former = privateLink(link) ? link.from : item.name;
+            for (const secret of [...(item.privateNames ?? []), ...(privateLink(link) ? [link] : [])]) {
+                if (!known(secret, cast) || (viewer && !known(secret, viewer))) hidden.set(profileKey(secret.name), former);
+            }
+        }
+        return hidden;
+    }
     const people = concealed(links);
     const locations = concealed(places);
     function profile(item, hidden, field) {
-        const former = hidden.get(nameKey(item.name));
         let result = item;
-        if (former) {
-            result = { ...item, name: former, fullName: undefined, identity: undefined };
-            result[field] = split(item[field]).filter(n => !same(n, former) && !same(n, item.name)).join(', ');
-        }
-        if (item.bonds) {
-            const unseen = new Map(people);
-            for (const subject of links) {
-                if (subject.identity.knownBy.some(n => profileNames(item).some(alias => same(n, alias)))) continue;
-                unseen.set(nameKey(subject.name), subject.identity.from);
+        if (restricted(item)) {
+            const former = hidden.get(profileKey(item.name));
+            result = { ...item };
+            if (former) {
+                result.name = former;
+                result.fullName = undefined;
+                result.identity = undefined;
             }
+            if (item.privateNames) result.privateNames = item.privateNames.filter(n => !hidden.has(profileKey(n.name)));
+            const allowed = n => !hidden.has(profileKey(n)) && !same(n, result.name);
+            result[field] = split(item[field]).filter(allowed).join(', ');
+            if (result.fullName && hidden.has(profileKey(result.fullName))) result.fullName = undefined;
+            if (result.identity && hidden.has(profileKey(result.identity.from))) result.identity = undefined;
+        }
+        if (item.bonds && links.length) {
+            const unseen = concealed(links, profileNames(item));
             result = { ...result, bonds: combineBonds([], item.bonds, unseen) };
         }
         return result;
     }
-    const visible = n => people.get(nameKey(n)) ?? n;
-    const place = n => locations.get(nameKey(n)) ?? n;
+    const visible = n => people.get(profileKey(n)) ?? n;
+    const place = n => locations.get(profileKey(n)) ?? n;
     const view = { ...world, npcs: world.npcs.map(n => profile(n, people, 'aliases')),
         locations: world.locations.map(n => profile(n, locations, 'keys')) };
     if (world.scene) {

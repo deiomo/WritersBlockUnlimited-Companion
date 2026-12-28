@@ -18,6 +18,27 @@ export function nameKey(value) {
     return textOf(value).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, '');
 }
 
+// A profile label keeps accents, punctuation and word boundaries. The
+// looser nameKey is for tracker field names and legacy storage only.
+export function profileKey(value) {
+    const text = textOf(value).normalize('NFC').toLowerCase().trim().replace(/\s+/gu, ' ');
+    return /[\p{L}\p{N}]/u.test(text) && text !== '__proto__' ? text : '';
+}
+
+// Older chats compacted director keys. An edit retains its owner's original
+// spelling. Pins have no such metadata, so prefer an exact profile match.
+export function savedKey(name, rows = {}, roster = []) {
+    const exact = profileKey(name);
+    if (!exact) return;
+    for (const key of new Set([exact, nameKey(name)])) {
+        if (!key || !Object.hasOwn(rows, key)) continue;
+        const row = rows[key];
+        if (row?.name) {
+            if (profileKey(row.name) === exact) return key;
+        } else if (key === exact || !roster.some(n => profileKey(n.name) === key)) return key;
+    }
+}
+
 /** Scripts written without spaces between words, where names can't be found by word edges. */
 export const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 

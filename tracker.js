@@ -1,4 +1,5 @@
 import { differences } from './continuity.js';
+import { profileKey } from './text.js';
 import { hudKeys, hudPreferences, hudConfiguration, toolName, ASSISTANTS, VISUALS } from './hudData.js';
 import { historyFor, loreFor, sourceKey, SOURCE_DEFAULTS } from './context.js';
 import { activeRecord, applyDirector, makeStored, readTrackerReply, recentText, replayWorld, storedUpdate, trackerText } from './core.js';
@@ -153,12 +154,20 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
             const { record, index } = lastDirector(ctx.chat);
             if (pending || (anchor && anchor.record !== record)) throw new Error('The Codex changed. Review the latest records.');
             for (const change of patch.changes ?? []) {
+                if (change.combined && change.sourceId && change.targetId) {
+                    const list = compute().world[change.kind];
+                    if (!list.some(n => n.id === change.sourceId && n.name === change.from)
+                        || !list.some(n => n.id === change.targetId && n.name === change.name)) {
+                        throw new Error('Profiles changed. Review the latest records.');
+                    }
+                }
                 if (change.field !== '$observation') continue;
                 const { world } = compute();
                 const { choice, observation, name, target } = change.value;
-                if (!world.unresolved?.some(item => item.id === observation)
-                    || (choice === 'assign' && !world.npcs.some(n => n.id === target && n.name === name))
-                    || (choice === 'create' && world.npcs.some(n => n.name === name))) {
+                const item = world.unresolved?.find(item => item.id === observation);
+                if (!item || !['assign', 'dismiss', 'create'].includes(choice)
+                    || (choice === 'assign' && (!item.targets.includes(target) || !world.npcs.some(n => n.id === target && n.name === name)))
+                    || (choice === 'create' && world.npcs.some(n => profileKey(n.name) === profileKey(name)))) {
                     throw new Error('Observation changed. Reopen the Codex.');
                 }
             }
@@ -199,9 +208,17 @@ export function createTracker({ getContext, getOptions = chatSettings, getProfil
                 length: previous?.changes?.length ?? 0, pins: previous?.pins, edits: previous?.edits,
             }].slice(-20);
         } else delete record.mergeUndo;
-        if (patch.changes?.length) record.changes = [...(previous?.changes ?? []), ...patch.changes];
-        if (patch.pins) record.pins = { ...previous?.pins, ...patch.pins };
-        if (patch.edits) {
+        // A guarded merge carries its own overrides. Keep later edits on
+        // the same message in order so an undo or stale merge cannot move
+        // its pins and locks independently of the profile data.
+        const scoped = merging && patch.changes.every(c => c.overrides && c.sourceId && c.targetId);
+        const ordered = !scoped && (patch.pins || patch.edits) && previous?.changes?.some(c => c.overrides);
+        const changes = [...(previous?.changes ?? [])];
+        if (ordered) changes.push({ field: '$overrides', overrides: { pins: patch.pins, edits: patch.edits } });
+        if (patch.changes?.length) changes.push(...patch.changes);
+        if (changes.length) record.changes = changes;
+        if (!scoped && !ordered && patch.pins) record.pins = { ...previous?.pins, ...patch.pins };
+        if (!scoped && !ordered && patch.edits) {
             record.edits = { ...previous?.edits };
             for (const kind of ['npcs', 'locations']) {
                 if (patch.edits[kind]) record.edits[kind] = { ...record.edits[kind], ...patch.edits[kind] };

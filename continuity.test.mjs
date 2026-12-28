@@ -327,3 +327,32 @@ test('batch review leaves private identities and oversized unions untouched', ()
     assert.throws(() => mergeBatch(data, pairs, options), /oversized/);
     assert.equal(data.npcs.length, 2);
 });
+
+test('a revised introduction suspends a stale merge and its pins and locks until the original profiles return', async () => {
+    const { tracker, add, world, ctx } = host();
+    add('The captain.', { identityVersion: 1, npcs: [{ name: 'Mara', role: 'Captain' }] });
+    const intro = add('A stranger.', { identityVersion: 1, npcs: [{ name: 'Scout', tone: 'Whispers' }] });
+    await tracker.saveDirector({ pins: { scout: 'major' }, edits: { npcs: { scout: { name: 'Scout', look: 'Red coat' } } } });
+    add('Compare records.', null, { is_user: true });
+    const [target, source] = world().npcs;
+    const options = tracker.directorOptions();
+    await tracker.saveDirector(mergePlan('npcs', target, source, options).patch, options.anchor);
+    assert.equal(world().npcs.length, 1);
+    assert.equal(world().npcs[0].tone, 'Whispers');
+    assert.ok(world().npcs[0].major);
+    const old = structuredClone(intro);
+    intro.mes = 'A different stranger.';
+    intro.extra = { wbu_codex: makeStored(intro, { identityVersion: 1, npcs: [{ name: 'Scout', tone: 'Sings' }] }) };
+    const alternate = world();
+    assert.equal(alternate.npcs.length, 2);
+    assert.equal(alternate.npcs[1].tone, 'Sings');
+    assert.ok(!alternate.npcs[0].major && !alternate.npcs[0].look && !alternate.npcs[0].tone);
+    assert.equal(alternate.suspendedMerges.length, 1);
+    ctx.chat[2] = old;
+    assert.equal(world().npcs.length, 1);
+    assert.equal(world().npcs[0].tone, 'Whispers');
+    await tracker.saveDirector({ pins: { mara: 'minor' }, edits: { npcs: { mara: { name: 'Mara', look: 'Blue coat' } } } });
+    assert.equal(world().npcs[0].look, 'Blue coat');
+    assert.ok(!world().npcs[0].major);
+    assert.deepEqual(world(), replayWorld(JSON.parse(JSON.stringify(ctx.chat))).world);
+});
